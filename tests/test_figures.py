@@ -1,0 +1,142 @@
+"""The ready-made figures, checked as data."""
+
+import numpy as np
+import pytest
+from recorded_runs import MOTION, MOTION3, STEPS, climb, drive
+
+from slamkit.association import KnownCorrespondence
+from slamkit.core import Planar, Spatial
+from slamkit.estimation import EkfSlam, GraphSlam
+from slamkit.motion import (
+    Odometry,
+    Odometry3,
+)
+from slamkit.pipeline import Dataset
+from slamkit.visualization import (
+    BeliefRecorder,
+    Chart,
+    Figure,
+    GaussianSource,
+    GraphSource,
+    OrbitView,
+    Recording,
+    Scene,
+    TopView,
+)
+from slamkit.visualization.figures import (
+    ComparisonFigure,
+    ConsistencyFigure,
+    OptimizationFigure,
+    PoseErrors,
+    RunAnimation,
+    Setting,
+    SnapshotFigure,
+    TrajectoryFigure,
+)
+
+
+@pytest.fixture(scope="module")
+def plane() -> Dataset[Planar, Odometry]:
+    return drive()
+
+
+@pytest.fixture(scope="module")
+def ekf(plane: Dataset[Planar, Odometry]) -> Recording[Planar]:
+    source = GaussianSource(EkfSlam(MOTION, KnownCorrespondence()))
+    return BeliefRecorder[Planar, Odometry].record(source, plane)
+
+
+@pytest.fixture(scope="module")
+def setting(plane: Dataset[Planar, Odometry]) -> Setting[Planar]:
+    return Setting[Planar].of(plane, MOTION, TopView())
+
+
+class TestFigures:
+    def test_consistency_of_a_known_error(self, ekf: Recording[Planar]) -> None:
+        truth = drive().ground_truth
+        assert truth is not None
+        errors = PoseErrors.of(ekf, truth)
+        assert errors.dof == 3
+        assert errors.steps.tolist() == list(range(1, STEPS + 1))
+        belief = ekf.at(4).belief
+        error = truth.trajectory[4].ominus(belief.pose)
+        assert belief.pose_covariance is not None
+        expected = error @ np.linalg.inv(belief.pose_covariance) @ error
+        assert float(errors.nees[3]) == pytest.approx(float(expected))
+        np.testing.assert_allclose(
+            errors.deviations[3], np.sqrt(np.diag(belief.pose_covariance))
+        )
+
+    def test_consistency_figure(self, ekf: Recording[Planar]) -> None:
+        truth = drive().ground_truth
+        assert truth is not None
+        figure = ConsistencyFigure(truth, {"a": ekf, "b": ekf}).build()
+        assert [len(column.panels) for column in figure.columns] == [4, 4]
+        panels = [panel for panel in figure if isinstance(panel, Chart)]
+        assert [p.title for p in panels[1:4]] == ["Left error", "Heading error", "NEES"]
+        for panel in panels:
+            assert panel.y_range is not None
+            low, high = panel.y_range
+            for curve in panel.curves:
+                assert low <= float(curve.y.min())
+                assert float(curve.y.max()) <= high
+
+    def test_legends_explain_each_mark_once(
+        self, setting: Setting[Planar], ekf: Recording[Planar]
+    ) -> None:
+        figure = TrajectoryFigure(setting, ekf).build()
+        labels = [key.label for key in figure.legend()]
+        assert len(labels) == len(set(labels))
+        assert {"true path", "dead reckoning", "estimate"} <= set(labels)
+        assert "95% confidence region" in labels
+
+    def test_compared_scenes_show_the_same_area(
+        self, setting: Setting[Planar], ekf: Recording[Planar]
+    ) -> None:
+        figure = ComparisonFigure(setting, {"one": ekf, "two": ekf}, columns=2).build()
+        assert [len(column.panels) for column in figure.columns] == [2, 1]
+        assert len(self._extents(figure)) == 1
+
+    def test_snapshots_zoom_in_on_the_robot(
+        self, setting: Setting[Planar], ekf: Recording[Planar]
+    ) -> None:
+        moments = {3: "early", 9: "late"}
+        figure = SnapshotFigure(setting, ekf, moments, window=5.0).build()
+        for panel in figure:
+            assert isinstance(panel, Scene)
+            np.testing.assert_allclose(panel.extent.size, 5.0)
+
+    def test_animations_end_at_the_end(
+        self, setting: Setting[Planar], ekf: Recording[Planar]
+    ) -> None:
+        animation = RunAnimation(setting, ekf, stride=5).build()
+        assert len(animation.frames) == 4  # steps 0, 5, 10 and the last
+        assert len(set[str]().union(*map(self._extents, animation.frames))) == 1
+
+    @staticmethod
+    def _extents(figure: Figure) -> set[str]:
+        """The distinct areas shown by the figure's scenes."""
+        extents: set[str] = set()
+        for panel in figure:
+            if isinstance(panel, Scene):
+                extents.add(str(panel.extent))
+        return extents
+
+    def test_figures_are_the_same_in_space(self) -> None:
+        dataset = climb()
+        setting = Setting[Spatial].of(dataset, MOTION3, OrbitView())
+        source = GraphSource(GraphSlam(MOTION3, KnownCorrespondence()))
+        recording = BeliefRecorder[Spatial, Odometry3].record(source, dataset)
+        belief = source.snapshot()
+        for figure in (
+            TrajectoryFigure(setting, recording).build(),
+            OptimizationFigure(setting, belief, belief).build(),
+        ):
+            for panel in figure:
+                assert isinstance(panel, Scene)
+                assert panel.extent.size.shape == (3,)
+
+    def test_truth_is_required(self, plane: Dataset[Planar, Odometry]) -> None:
+        blind = Dataset(plane.initial_pose, plane.steps)
+        with pytest.raises(ValueError, match="ground truth"):
+            Setting[Planar].of(blind, MOTION, TopView())
