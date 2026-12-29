@@ -11,8 +11,8 @@ expression" back into a typed value::
     def predict(self) -> Vec3:
         return Vec3(self.rotation @ v + t)   # checked statically *and* at runtime
 
-Fixed-size aliases (``Vec2``, ``Mat2x3``, ...) cover the 2D geometry, whose
-dimensions are known up front. ``Vector`` / ``Matrix`` are the rank-checked,
+Fixed-size aliases (``Vec2``, ``Mat2x3``, ...) cover the geometry, whose
+dimensions are known up front in the plane and in space. ``Vector`` / ``Matrix`` are the rank-checked,
 size-relaxed escape hatch for quantities whose size is only known at runtime
 (joint SLAM states that grow with the map, measurement spaces of arbitrary
 dimension). A fixed alias is assignable to the dynamic one, never the reverse.
@@ -31,9 +31,11 @@ __all__ = [
     "Mat2",
     "Mat2x3",
     "Mat3",
+    "Mat6",
     "Matrix",
     "Vec2",
     "Vec3",
+    "Vec6",
     "Vector",
 ]
 
@@ -43,9 +45,11 @@ Float64: TypeAlias = np.dtype[np.float64]
 Vector: TypeAlias = TypedNDArray[tuple[int], Float64]
 Matrix: TypeAlias = TypedNDArray[tuple[int, int], Float64]
 
-# ── Fixed-size (2D geometry) ─────────────────────────────────────────────────
+# ── Fixed-size (geometry) ────────────────────────────────────────────────────
 Vec2: TypeAlias = TypedNDArray[tuple[Literal[2]], Float64]
 Vec3: TypeAlias = TypedNDArray[tuple[Literal[3]], Float64]
+Vec6: TypeAlias = TypedNDArray[tuple[Literal[6]], Float64]
 Mat2: TypeAlias = TypedNDArray[tuple[Literal[2], Literal[2]], Float64]
 Mat3: TypeAlias = TypedNDArray[tuple[Literal[3], Literal[3]], Float64]
+Mat6: TypeAlias = TypedNDArray[tuple[Literal[6], Literal[6]], Float64]
 Mat2x3: TypeAlias = TypedNDArray[tuple[Literal[2], Literal[3]], Float64]

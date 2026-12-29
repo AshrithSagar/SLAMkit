@@ -11,17 +11,25 @@ Nothing under ``TYPE_CHECKING`` runs.
 from typing import TYPE_CHECKING, assert_type
 
 from slamkit.association import KnownCorrespondence
-from slamkit.core import BodyFrame, Frame, Planar, SensorFrame, Space, WorldFrame
+from slamkit.core import (
+    BodyFrame,
+    Frame,
+    Planar,
+    SensorFrame,
+    Space,
+    Spatial,
+    WorldFrame,
+)
 from slamkit.estimation import EkfSlam
 from slamkit.estimation.graph import LandmarkKey, PoseKey, Values
-from slamkit.geometry import SE2, Point, Point2, Pose
+from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
 from slamkit.motion import Odometry, OdometryMotionModel
 
 POSE = SE2[WorldFrame, BodyFrame](1.0, -2.0, 0.7)
 EXTRINSIC = SE2[BodyFrame, SensorFrame](0.3, -0.1, -0.5)
 
 
-class TestPlanarInference:
+class TestInference:
     def test_operations_on_se2_stay_se2(self) -> None:
         assert_type(POSE @ EXTRINSIC, SE2[WorldFrame, SensorFrame])
         assert_type(POSE.inverse(), SE2[BodyFrame, WorldFrame])
@@ -43,6 +51,16 @@ class TestPlanarInference:
         slam = EkfSlam(OdometryMotionModel(), KnownCorrespondence())
         assert_type(slam, EkfSlam[Planar, Odometry])
         assert_type(slam.estimate().pose, Pose[Planar, WorldFrame, BodyFrame])
+
+    def test_se3_behaves_alike(self) -> None:
+        pose, extrinsic = SE3[WorldFrame, BodyFrame](), SE3[BodyFrame, SensorFrame]()
+        assert_type(pose @ extrinsic, SE3[WorldFrame, SensorFrame])
+        assert_type(pose.inverse(), SE3[BodyFrame, WorldFrame])
+        assert_type(pose.between(pose), SE3[BodyFrame, BodyFrame])
+        point = Point3[BodyFrame](1.0, 0.0, 0.0)
+        assert_type(pose.transform(point), Point3[WorldFrame])
+        generic: Pose[Spatial, WorldFrame, BodyFrame] = pose
+        assert SE3.of(generic) is pose
 
     @staticmethod
     def _as_generic[S: Space, To: Frame, From: Frame](
@@ -68,3 +86,8 @@ if TYPE_CHECKING:
     def frames_do_not_mix() -> None:
         EXTRINSIC @ POSE  # type: ignore[operator]
         POSE.transform(Point2[WorldFrame](1.0, 0.0))  # type: ignore[arg-type]
+
+    def spaces_do_not_mix() -> None:
+        POSE @ SE3[BodyFrame, SensorFrame]()  # type: ignore[operator]
+        POSE.transform(Point3[BodyFrame](1.0, 0.0, 0.0))  # type: ignore[arg-type]
+        Values[Planar]().set_pose(PoseKey(0), SE3[WorldFrame, BodyFrame]())  # type: ignore[arg-type]

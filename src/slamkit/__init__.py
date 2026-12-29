@@ -5,8 +5,8 @@ A strongly-typed, composable SLAM toolkit.
 
 Subpackages, in dependency order:
 
-* ``core``        -- typed arrays, frame tags, ids, angles
-* ``geometry``    -- manifolds: ``SE2[To, From]``, ``Point2[F]``
+* ``core``        -- typed arrays, frame and space tags, ids, angles
+* ``geometry``    -- manifolds: ``SE2[To, From]``, ``Point2[F]``, and their 3D siblings
 * ``probability`` -- Gaussians, innovations, noise models
 * ``sensing``     -- measurements, measurement models, sensors, observations
 * ``motion``      -- controls and motion models
