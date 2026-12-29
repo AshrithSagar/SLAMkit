@@ -29,6 +29,7 @@ from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.tracks import LandmarkTrack, LandmarkTracks
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
@@ -224,6 +225,18 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
                 case Unassociated():
                     pass
         self._tracks.advance(scans.values())
+
+    def adopt(self, prior: PriorMap[S]) -> None:
+        """Start with landmarks that are already known; they count as confirmed."""
+        for landmark_id, belief in prior.landmarks.items():
+            self.add_known_landmark(landmark_id, belief)
+            self._tracks.start_known(landmark_id)
+
+    @abstractmethod
+    def add_known_landmark(
+        self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
+    ) -> None:
+        """Extend the map with a landmark that no sighting has led to."""
 
     # ── Map management ────────────────────────────────────────────────────────
 

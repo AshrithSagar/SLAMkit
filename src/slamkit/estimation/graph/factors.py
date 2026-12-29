@@ -13,17 +13,21 @@ blocks the filters use:
 
 * ``PosePriorFactor``          : anchors the gauge (the first pose);
 * ``BetweenFactor``            : a motion model's increment ``Δ(u)`` and ``Q(u)``;
-* ``LandmarkObservationFactor``: an ``Observation``'s own ``linearize``.
+* ``LandmarkObservationFactor``: an ``Observation``'s own ``linearize``;
+* ``LandmarkPriorFactor``      : a landmark known beforehand.
 """
 # src/slamkit/estimation/graph/factors.py
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+import numpy as np
+
 from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.spaces import Space
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
+from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.probability.gaussian import GaussianNoise
 from slamkit.sensing.observation import Observation
@@ -33,6 +37,7 @@ __all__ = [
     "Factor",
     "LandmarkFactor",
     "LandmarkObservationFactor",
+    "LandmarkPriorFactor",
     "LinearizedFactor",
     "PosePriorFactor",
 ]
@@ -158,3 +163,25 @@ class LandmarkObservationFactor[S: Space](LandmarkFactor[S]):
             linearization.wrt_pose,
             linearization.wrt_landmark,
         )
+
+
+class LandmarkPriorFactor[S: Space](LandmarkFactor[S]):
+    """``r = l ⊖ l̄``: a Gaussian prior on one landmark."""
+
+    def __init__(
+        self, key: LandmarkKey, prior: Point[S, WorldFrame], noise: GaussianNoise
+    ) -> None:
+        super().__init__((key,), noise)
+        self._key = key
+        self._prior = prior
+
+    @property
+    def landmark(self) -> LandmarkKey:
+        return self._key
+
+    def about(self, landmark: LandmarkKey) -> LandmarkPriorFactor[S]:
+        return LandmarkPriorFactor(landmark, self._prior, self._noise)
+
+    def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
+        residual = values[self._key].ominus(self._prior)
+        return residual, (Matrix(np.eye(residual.shape[0])),)

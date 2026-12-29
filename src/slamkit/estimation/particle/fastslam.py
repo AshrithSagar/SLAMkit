@@ -17,6 +17,7 @@ from slamkit.association.base import DataAssociator
 from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.spaces import Space
+from slamkit.estimation.belief import PriorMap
 from slamkit.estimation.estimator import SlamEstimate, SlamEstimator
 from slamkit.estimation.management.base import KeepEverything, MapManager
 from slamkit.estimation.particle.particle import Particle
@@ -55,6 +56,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
         proposal: PoseProposal | None = None,
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
     ) -> None:
         if num_particles < 1:
             raise ValueError("num_particles must be at least 1")
@@ -80,6 +82,9 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
             )
             for _ in range(num_particles)
         ]
+        if prior_map is not None:
+            for particle in self._particles:
+                particle.adopt(prior_map)
 
     @property
     def particles(self) -> Sequence[Particle[S]]:

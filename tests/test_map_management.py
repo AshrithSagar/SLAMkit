@@ -11,10 +11,12 @@ import pytest
 from slamkit.association import (
     DataAssociator,
     KnownCorrespondence,
+    NearestNeighbor,
 )
 from slamkit.core import (
     BodyFrame,
     LandmarkId,
+    Matrix,
     Planar,
     Space,
     Vector,
@@ -29,6 +31,7 @@ from slamkit.estimation import (
     ManagerSequence,
     MapHypothesis,
     MapManager,
+    PriorMap,
     SlamEstimator,
     SparsePruning,
     UkfSlam,
@@ -36,6 +39,7 @@ from slamkit.estimation import (
 )
 from slamkit.estimation.graph import (
     LandmarkKey,
+    LandmarkPriorFactor,
 )
 from slamkit.estimation.particle import (
     ObservationProposal,
@@ -99,6 +103,14 @@ class World[S: Space, U: Control]:
             slam.step(self.control, observations)
 
 
+def surveyed[S: Space](
+    world: World[S, Any], std: float, *landmark_ids: LandmarkId
+) -> PriorMap[S]:
+    where = {A: world.landmark, C: world.other}
+    variance = Matrix(std**2 * np.eye(world.landmark.DOF))
+    return PriorMap.surveyed({lid: where[lid] for lid in landmark_ids}, variance)
+
+
 PLANE = World(
     OdometryMotionModel(),
     Odometry(1.0, 0.0, 0.2),
@@ -127,12 +139,17 @@ def build[S: Space, U: Control](
     motion_model: MotionModel[S, U],
     associator: DataAssociator,
     map_manager: MapManager | None = None,
+    prior_map: PriorMap[S] | None = None,
 ) -> SlamEstimator[S, U]:
     match backend:
         case "ekf":
-            return EkfSlam(motion_model, associator, map_manager=map_manager)
+            return EkfSlam(
+                motion_model, associator, map_manager=map_manager, prior_map=prior_map
+            )
         case "ukf":
-            return UkfSlam(motion_model, associator, map_manager=map_manager)
+            return UkfSlam(
+                motion_model, associator, map_manager=map_manager, prior_map=prior_map
+            )
         case "fastslam":
             return FastSlam(
                 motion_model,
@@ -141,9 +158,12 @@ def build[S: Space, U: Control](
                 num_particles=3,
                 proposal=ObservationProposal(),
                 map_manager=map_manager,
+                prior_map=prior_map,
             )
         case _:
-            return GraphSlam(motion_model, associator, map_manager=map_manager)
+            return GraphSlam(
+                motion_model, associator, map_manager=map_manager, prior_map=prior_map
+            )
 
 
 def hypotheses(slam: SlamEstimator[Any, Any]) -> Sequence[MapHypothesis[Any, Any]]:
@@ -270,6 +290,20 @@ class TestEveryBackend:
             assert hypothesis.landmark(C) is other
         world.drive(slam)  # the belief is still in working order
 
+    def test_prior_map(self, backend: str, world: World[Any, Any]) -> None:
+        """Known landmarks are in the map from the start, are matched and not
+        created again, and tie the trajectory to the world."""
+        prior = surveyed(world, 0.01, A, C)
+        slam = build(backend, world.motion_model, NearestNeighbor(), prior_map=prior)
+        assert set(slam.estimate().landmarks) == {A, C}
+        world.drive(slam)
+        estimate = slam.estimate()
+        assert set(estimate.landmarks) == {A, C}
+        assert estimate.provisional == frozenset()
+        assert estimate.landmarks[A].distance_to(world.landmark) < 0.05
+        for hypothesis in hypotheses(slam):
+            assert hypothesis.track(A).sightings == 6
+
     def test_merging_manager_finds_the_duplicate(
         self, backend: str, world: World[Any, Any]
     ) -> None:
@@ -296,6 +330,15 @@ def test_forgetting_a_landmark_in_the_graph_takes_its_readings_along() -> None:
     slam.remove(A)
     assert len(slam.graph) == before - 3
     assert slam.optimize().converged
+
+
+def test_graph_prior_factor_can_be_rekeyed() -> None:
+    prior = surveyed(PLANE, 0.1, A)
+    slam = GraphSlam(PLANE.motion_model, KnownCorrespondence(), prior_map=prior)
+    PLANE.drive(slam)
+    slam.merge(C, A)
+    about = [f for f in slam.graph if isinstance(f, LandmarkPriorFactor)]
+    assert [f.landmark for f in about] == [LandmarkKey(C)]
 
 
 class TestTracks:

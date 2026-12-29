@@ -5,6 +5,7 @@ SLAM backends: different belief representations behind one interface.
 """
 # src/slamkit/estimation/__init__.py
 
+from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.estimator import (
     MapHypothesis,
     SlamEstimate,
@@ -32,11 +33,13 @@ __all__ = [
     "GaussianSlam",
     "GraphSlam",
     "KeepEverything",
+    "LandmarkBelief",
     "LandmarkTrack",
     "MahalanobisMerging",
     "ManagerSequence",
     "MapHypothesis",
     "MapManager",
+    "PriorMap",
     "SlamEstimate",
     "SlamEstimator",
     "SmoothingSlamEstimator",

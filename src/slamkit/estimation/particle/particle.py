@@ -14,7 +14,6 @@ observations refine before the pose is drawn -- the FastSLAM 2.0 proposal.
 # src/slamkit/estimation/particle/particle.py
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
 
 import numpy as np
 
@@ -22,6 +21,7 @@ from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.belief import LandmarkBelief
 from slamkit.estimation.estimator import MapHypothesis
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
@@ -36,17 +36,8 @@ from slamkit.sensing.observation import (
 )
 
 __all__ = [
-    "LandmarkBelief",
     "Particle",
 ]
-
-
-@dataclass(frozen=True, slots=True)
-class LandmarkBelief[S: Space]:
-    """A landmark's Gaussian, conditioned on the owning particle's trajectory."""
-
-    mean: Point[S, WorldFrame]
-    covariance: Matrix
 
 
 class Particle[S: Space](MapHypothesis[S, None]):
@@ -224,6 +215,11 @@ class Particle[S: Space](MapHypothesis[S, None]):
         self._landmarks[landmark_id] = LandmarkBelief(
             initialization.position, initialization.covariance()
         )
+
+    def add_known_landmark(
+        self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
+    ) -> None:
+        self._landmarks[landmark_id] = belief
 
     def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
         return self._landmarks[landmark_id].mean

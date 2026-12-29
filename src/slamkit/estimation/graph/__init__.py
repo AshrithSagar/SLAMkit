@@ -9,6 +9,7 @@ from slamkit.estimation.graph.factors import (
     Factor,
     LandmarkFactor,
     LandmarkObservationFactor,
+    LandmarkPriorFactor,
     LinearizedFactor,
     PosePriorFactor,
 )
@@ -33,6 +34,7 @@ __all__ = [
     "LandmarkFactor",
     "LandmarkKey",
     "LandmarkObservationFactor",
+    "LandmarkPriorFactor",
     "LevenbergMarquardt",
     "LinearizedFactor",
     "NormalEquations",

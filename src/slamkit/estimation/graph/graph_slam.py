@@ -19,6 +19,7 @@ from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.estimator import (
     MapHypothesis,
     SlamEstimate,
@@ -28,6 +29,7 @@ from slamkit.estimation.graph.factors import (
     BetweenFactor,
     Factor,
     LandmarkObservationFactor,
+    LandmarkPriorFactor,
     PosePriorFactor,
 )
 from slamkit.estimation.graph.graph import FactorGraph
@@ -91,6 +93,7 @@ class GraphSlam[S: Space, C: Control](
         report_covariance: bool = False,
         interim_optimizer: Optimizer | None = None,
         map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
     ) -> None:
         if optimize_every < 0:
             raise ValueError("optimize_every must be non-negative")
@@ -122,6 +125,8 @@ class GraphSlam[S: Space, C: Control](
         )
         self._values.set_pose(self._current, pose)
         self._add_factor(PosePriorFactor(self._current, pose, GaussianNoise(prior)))
+        if prior_map is not None:
+            self.adopt(prior_map)
 
     @property
     def graph(self) -> FactorGraph[S]:
@@ -229,6 +234,15 @@ class GraphSlam[S: Space, C: Control](
             self._add_factor(
                 LandmarkObservationFactor(sighting.anchor, key, sighting.observation)
             )
+
+    def add_known_landmark(
+        self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
+    ) -> None:
+        key = LandmarkKey(landmark_id)
+        self._values.set_landmark(key, belief.mean)
+        self._add_factor(
+            LandmarkPriorFactor(key, belief.mean, GaussianNoise(belief.covariance))
+        )
 
     def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
         return self._values[LandmarkKey(landmark_id)]

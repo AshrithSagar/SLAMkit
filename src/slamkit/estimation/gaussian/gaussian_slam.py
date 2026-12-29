@@ -20,6 +20,7 @@ from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.estimator import MapHypothesis, SlamEstimate, SlamEstimator
 from slamkit.estimation.gaussian.linearizer import (
     AnalyticLinearizer,
@@ -61,6 +62,7 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
         initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
     ) -> None:
         self._map_manager = map_manager if map_manager is not None else KeepEverything()
         super().__init__(initializer, provisional=self._map_manager.starts_provisional)
@@ -78,6 +80,8 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
             if initial_covariance is not None
             else Matrix(np.eye(pose.DOF) * 1e-9),
         )
+        if prior_map is not None:
+            self.adopt(prior_map)
 
     @property
     def state(self) -> GaussianSlamState[S]:
@@ -153,6 +157,15 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
     ) -> None:
         self._state.augment(landmark_id, initialization)
 
+    def add_known_landmark(
+        self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
+    ) -> None:
+        uncoupled = Matrix(np.zeros((belief.mean.DOF, self.current_pose.DOF)))
+        self._state.augment(
+            landmark_id,
+            LandmarkInitialization(belief.mean, uncoupled, belief.covariance),
+        )
+
     def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
         return self._state.landmark(landmark_id)
 
@@ -194,6 +207,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -203,6 +217,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initial_covariance,
             initializer,
             map_manager,
+            prior_map,
         )
 
 
@@ -222,6 +237,7 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         initializer: LandmarkInitializer | None = None,
         transform: UnscentedTransform | None = None,
         map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -231,4 +247,5 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initial_covariance,
             initializer,
             map_manager,
+            prior_map,
         )
