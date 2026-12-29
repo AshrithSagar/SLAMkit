@@ -20,10 +20,16 @@ POSE = SE2[WorldFrame, BodyFrame](1.0, -2.0, 0.7)
 CASES: list[tuple[MotionModel[Planar, Any], Control]] = [
     (OdometryMotionModel(), Odometry(0.8, 0.1, 0.3)),
     (UnicycleMotionModel(), VelocityCommand(1.2, 0.4, 0.5)),
+    (
+        UnicycleMotionModel(linear_scale=0.9, angular_scale=0.8),
+        VelocityCommand(1.2, 0.4, 0.5),
+    ),
 ]
 
 
-@pytest.mark.parametrize(("model", "control"), CASES, ids=["odometry", "unicycle"])
+@pytest.mark.parametrize(
+    ("model", "control"), CASES, ids=["odometry", "unicycle", "slipping"]
+)
 class TestMotionModel:
     def test_state_jacobian(
         self, model: MotionModel[Planar, Control], control: Control
@@ -50,6 +56,18 @@ class TestMotionModel:
             np.outer(np.diag(expected), np.diag(expected))
         )  # per-entry std scale
         assert np.all(np.abs(np.cov(deltas.T) - expected) <= 0.1 * scale)
+
+
+def test_a_slipping_unicycle_carries_out_part_of_the_command() -> None:
+    slipping = UnicycleMotionModel(linear_scale=0.9, angular_scale=0.8)
+    command, achieved = VelocityCommand(1.0, 0.5, 2.0), VelocityCommand(0.9, 0.4, 2.0)
+    exact = UnicycleMotionModel()
+    assert np.allclose(
+        slipping.increment(command).log(), exact.increment(achieved).log()
+    )
+    assert np.allclose(
+        slipping.increment_covariance(command), exact.increment_covariance(achieved)
+    )
 
 
 class TestPaths:

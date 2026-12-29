@@ -76,6 +76,8 @@ The odometry models take four numbers. For a step of length $d$ that turns by $\
 
 `drift_per_meter` matters most over long distances: a small error in heading moves everything that comes after. `floor` keeps $Q$ invertible when the robot stands still.
 
+`UnicycleMotionModel` can also carry out only a part of each command: `linear_scale` and `angular_scale`. Use them if the wheels always slip the same way. Noise cannot stand for that, because it averages out over many steps and a constant error does not.
+
 The deviations apply per step and add up as independent errors. Cutting the same drive into more steps therefore makes the total error smaller, so tune the values for your step length.
 
 ## Your own
