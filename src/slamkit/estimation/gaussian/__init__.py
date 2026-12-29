@@ -11,7 +11,7 @@ from slamkit.estimation.gaussian.linearizer import (
     Linearizer,
     UnscentedLinearizer,
 )
-from slamkit.estimation.gaussian.state import GaussianSlamState
+from slamkit.estimation.gaussian.state import GaussianSlamState, PoseStamp
 
 __all__ = [
     "AnalyticLinearizer",
@@ -19,6 +19,7 @@ __all__ = [
     "GaussianSlam",
     "GaussianSlamState",
     "Linearizer",
+    "PoseStamp",
     "UkfSlam",
     "UnscentedLinearizer",
 ]

@@ -7,10 +7,13 @@ Fallback initialisation
 from collections.abc import Sequence
 
 from slamkit.core.spaces import Space
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    Sighting,
+)
 from slamkit.initialization.single_shot import SingleShotInitializer
 from slamkit.initialization.triangulation import TriangulatingInitializer
-from slamkit.sensing.observation import LandmarkInitialization
 
 __all__ = [
     "FallbackInitializer",
@@ -33,7 +36,7 @@ class FallbackInitializer(LandmarkInitializer):
 
     def initialize[S: Space, A](
         self, sightings: Sequence[Sighting[S, A]]
-    ) -> LandmarkInitialization[S] | None:
+    ) -> LandmarkPlacement[S] | None:
         for initializer in self._initializers:
             result = initializer.initialize(sightings)
             if result is not None:

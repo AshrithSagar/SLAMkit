@@ -205,7 +205,6 @@ class TestTriangulation:
             sightings.append(
                 Sighting(
                     pose,
-                    Matrix(np.zeros((6, 6))),
                     PointObservation(CAMERA, reading),
                     None,
                 )
@@ -216,7 +215,7 @@ class TestTriangulation:
         assert np.allclose(
             initialization.position.to_vector(), LANDMARK.to_vector(), atol=1e-6
         )
-        assert initialization.wrt_pose.shape == (3, 6)
+        assert [j.shape for j in initialization.wrt_poses] == [(3, 6)] * 3
         assert np.all(np.linalg.eigvalsh(initialization.measurement_covariance) > 0.0)
 
 

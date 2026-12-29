@@ -43,15 +43,15 @@ from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 from slamkit.estimation.management.base import KeepEverything, MapManager
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    Sighting,
+)
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
 from slamkit.probability.gaussian import GaussianNoise
-from slamkit.sensing.observation import (
-    LandmarkInitialization,
-    MeasurementLinearization,
-    Observation,
-)
+from slamkit.sensing.observation import MeasurementLinearization, Observation
 
 __all__ = [
     "GraphSlam",
@@ -186,13 +186,6 @@ class GraphSlam[S: Space, C: Control](
         return self._current
 
     @property
-    def current_pose_covariance(self) -> Matrix:
-        # Only an initial value is derived from sightings here; the factors added
-        # for every sighting carry the exact pose coupling. Skip the marginal.
-        dof = self.current_pose.DOF
-        return Matrix(np.zeros((dof, dof)))
-
-    @property
     def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._values[self._current]
 
@@ -223,13 +216,14 @@ class GraphSlam[S: Space, C: Control](
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization[S],
+        placement: LandmarkPlacement[S],
         sightings: Sequence[Sighting[S, PoseKey]],
     ) -> None:
         """Insert the landmark, constrained by *every* sighting from the pose it
-        was made at -- essential when one sighting alone (a bearing) cannot fix it."""
+        was made at -- essential when one sighting alone (a bearing) cannot fix it.
+        Of the placement only the position is needed, as an initial value."""
         key = LandmarkKey(landmark_id)
-        self._values.set_landmark(key, initialization.position)
+        self._values.set_landmark(key, placement.position)
         for sighting in sightings:
             self._add_factor(
                 LandmarkObservationFactor(sighting.anchor, key, sighting.observation)

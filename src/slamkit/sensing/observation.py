@@ -36,7 +36,6 @@ from slamkit.core.spaces import Space
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.geometry.ray import Ray
-from slamkit.probability.covariance import Covariance
 
 __all__ = [
     "LandmarkInitialization",
@@ -67,26 +66,17 @@ class MeasurementLinearization:
 
 @dataclass(frozen=True, slots=True)
 class LandmarkInitialization[S: Space]:
-    """A new landmark's position and the information to insert it into a belief.
+    """The landmark that one reading implies: the inverse sensor model.
 
-    The landmark covariance splits into a part correlated with the *current*
-    pose estimate (through ``wrt_pose``) and a part independent of it
-    (``measurement_covariance``). A single invertible reading gives both; a
-    triangulation over past poses gives only the latter.
+    Its uncertainty splits into a part it shares with the pose (through
+    ``wrt_pose``) and a part of its own (``measurement_covariance``).
     """
 
     position: Point[S, WorldFrame]
     wrt_pose: Matrix
-    """``∂l/∂x`` for the current pose ``x``."""
+    """``∂l/∂x`` for the pose ``x`` the reading was made from."""
     measurement_covariance: Matrix
-    """The covariance ``l`` would have if the current pose were known exactly."""
-
-    def covariance(self, pose_covariance: Matrix | None = None) -> Matrix:
-        """``Σ_l = J_x Σ_x J_xᵀ + Σ_meas`` (just ``Σ_meas`` for a known pose)."""
-        sigma = self.measurement_covariance
-        if pose_covariance is not None:
-            sigma = Matrix(sigma + Covariance.propagate(self.wrt_pose, pose_covariance))
-        return Covariance.symmetrize(sigma)
+    """The covariance ``l`` would have if that pose were known exactly."""
 
 
 class Observation[S: Space](ABC):

@@ -33,10 +33,14 @@ from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.tracks import LandmarkTrack, LandmarkTracks
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    Sighting,
+)
 from slamkit.initialization.fallback import FallbackInitializer
 from slamkit.motion.controls import Control
-from slamkit.sensing.observation import LandmarkInitialization, Observation
+from slamkit.sensing.observation import Observation
 
 __all__ = [
     "MapHypothesis",
@@ -138,11 +142,6 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
 
     @property
     @abstractmethod
-    def current_pose_covariance(self) -> Matrix:
-        """The uncertainty of ``current_pose``, in its right tangent space."""
-
-    @property
-    @abstractmethod
     def anchor(self) -> A:
         """What this hypothesis needs to remember about *now*, to use a sighting
         made now once its landmark is finally initialised."""
@@ -162,30 +161,24 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization[S],
+        placement: LandmarkPlacement[S],
         sightings: Sequence[Sighting[S, A]],
     ) -> None:
-        """Extend the map with an initialised landmark, given every sighting that
-        led to it (oldest first; the last was made from the current pose)."""
+        """Extend the map with a landmark placed by these sightings (oldest first;
+        the last was made from the current pose)."""
 
     def introduce(self, observation: Observation[S], landmark_id: LandmarkId) -> bool:
         """Record a sighting of an unmapped landmark, and add it to the map as
         soon as the initialiser can place it. Returns whether it was added."""
         sightings = self._pending.setdefault(landmark_id, [])
-        sightings.append(
-            Sighting(
-                self.current_pose,
-                self.current_pose_covariance,
-                observation,
-                self.anchor,
-            )
-        )
+        sightings.append(Sighting(self.current_pose, observation, self.anchor))
         del sightings[: -self._max_sightings]
-        initialization = self._initializer.initialize(sightings)
-        if initialization is None:
+        recalled = [self._recall(sighting) for sighting in sightings]
+        placement = self._initializer.initialize(recalled)
+        if placement is None:
             return False
         del self._pending[landmark_id]
-        self.add_landmark(landmark_id, initialization, sightings)
+        self.add_landmark(landmark_id, placement, recalled)
         self._tracks.start(landmark_id)
         return True
 
@@ -312,6 +305,23 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
         """Remove a landmark from the belief, leaving the rest as it is."""
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _recall(self, sighting: Sighting[S, A]) -> Sighting[S, A]:
+        """A pending sighting as seen from now. An estimator that goes on correcting
+        its past poses puts the corrected one in."""
+        return sighting
+
+    def _pending_anchors(self) -> set[A]:
+        """Every moment at which a landmark still pending was seen."""
+        return {s.anchor for sightings in self._pending.values() for s in sightings}
+
+    def _forget_sightings(self, anchors: Collection[A]) -> None:
+        """Give up the pending sightings made at these moments."""
+        kept = {
+            lid: [s for s in sightings if s.anchor not in anchors]
+            for lid, sightings in self._pending.items()
+        }
+        self._pending = {lid: sightings for lid, sightings in kept.items() if sightings}
 
     def _inherit(self, other: MapHypothesis[S, A]) -> None:
         """Copy ``other``'s pending sightings and tracks (for hypotheses that fork)."""

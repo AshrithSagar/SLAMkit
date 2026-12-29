@@ -8,6 +8,8 @@ Delayed initialisation from several direction-constraining sightings.
 import itertools
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Self
 
 import numpy as np
 
@@ -16,13 +18,77 @@ from slamkit.core.frames import WorldFrame
 from slamkit.core.spaces import Space
 from slamkit.geometry.point import Point
 from slamkit.geometry.ray import Ray
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    PoseConstraint,
+    Sighting,
+)
 from slamkit.probability.covariance import Covariance
-from slamkit.sensing.observation import LandmarkInitialization, MeasurementLinearization
+from slamkit.probability.gaussian import GaussianNoise
 
 __all__ = [
     "TriangulatingInitializer",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class _Stack:
+    """All sightings of one landmark, linearised at one point, whitened (so that the
+    noise is ``N(0, I)``) and stacked::
+
+        innovation = Σᵢ wrt_poses[i] δxᵢ + wrt_landmark δl + noise
+    """
+
+    innovation: Vector
+    wrt_poses: tuple[Matrix, ...]
+    """One full-height Jacobian per sighting, zero outside its own rows."""
+    wrt_landmark: Matrix
+
+    @classmethod
+    def at[S: Space, A](
+        cls, point: Point[S, WorldFrame], sightings: Sequence[Sighting[S, A]]
+    ) -> Self:
+        linearizations = [s.observation.linearize(s.pose, point) for s in sightings]
+        noises = [GaussianNoise(lin.noise_covariance) for lin in linearizations]
+        ends = list(itertools.accumulate(lin.dim for lin in linearizations))
+        wrt_poses: list[Matrix] = []
+        for lin, noise, end in zip(linearizations, noises, ends, strict=True):
+            padded = np.zeros((ends[-1], lin.wrt_pose.shape[1]))
+            padded[end - lin.dim : end] = noise.whiten_jacobian(lin.wrt_pose)
+            wrt_poses.append(Matrix(padded))
+        pairs = list(zip(linearizations, noises, strict=True))
+        return cls(
+            Vector(np.concatenate([n.whiten(lin.innovation) for lin, n in pairs])),
+            tuple(wrt_poses),
+            Matrix(
+                np.vstack([n.whiten_jacobian(lin.wrt_landmark) for lin, n in pairs])
+            ),
+        )
+
+    @property
+    def information(self) -> Matrix:
+        """What the sightings say about the landmark, for known poses."""
+        return Matrix(self.wrt_landmark.T @ self.wrt_landmark)
+
+    def step(self) -> Vector:
+        """The Gauss-Newton step of the landmark, for known poses."""
+        gradient = self.wrt_landmark.T @ self.innovation
+        return Vector(np.linalg.solve(self.information, gradient))
+
+    def constraint(self) -> PoseConstraint | None:
+        """The part that does not depend on the landmark: the stack projected on the
+        orthogonal complement of ``wrt_landmark``. An orthogonal projection of
+        white noise is white, and independent of the noise in the landmark."""
+        rows, dof = self.wrt_landmark.shape
+        if rows <= dof:
+            return None
+        complement = np.linalg.qr(self.wrt_landmark, mode="complete").Q[:, dof:].T
+        return PoseConstraint(
+            Vector(complement @ self.innovation),
+            tuple(Matrix(complement @ jacobian) for jacobian in self.wrt_poses),
+            Matrix(np.eye(rows - dof)),
+        )
 
 
 class TriangulatingInitializer(LandmarkInitializer):
@@ -34,14 +100,12 @@ class TriangulatingInitializer(LandmarkInitializer):
     least ``min_parallax`` -- below that, depth is too poorly determined to be
     worth inserting.
 
-    Each reading is weighted by ``R + Hₓ Σₓ Hₓᵀ``: its own noise plus the
-    uncertainty of the pose it was made from. The result is therefore
-    returned as *independent* of the current pose (``wrt_pose = 0``), with
-    that pose uncertainty already inside its covariance -- the conservative
-    choice, since a filter keeps no past poses with which to express the true,
-    partial correlation. (A factor graph does keep them, and re-adds every
-    sighting as a factor, so for it this is only an initial value.)
-    ``covariance_inflation`` optionally widens the result further.
+    The poses are taken as given, and the placement says how the landmark moves
+    with each of them. That matters: neighbouring poses share most of their error,
+    and a filter that took the errors for independent would average the shared
+    part away, and later count it as news. More sightings than it takes to place
+    the landmark also constrain the poses, which the placement passes on.
+    ``covariance_inflation`` optionally widens the landmark's own part.
     """
 
     def __init__(
@@ -60,7 +124,7 @@ class TriangulatingInitializer(LandmarkInitializer):
 
     def initialize[S: Space, A](
         self, sightings: Sequence[Sighting[S, A]]
-    ) -> LandmarkInitialization[S] | None:
+    ) -> LandmarkPlacement[S] | None:
         if len(sightings) < self._min_sightings:
             return None
         rays = [s.observation.ray(s.pose) for s in sightings]
@@ -70,12 +134,17 @@ class TriangulatingInitializer(LandmarkInitializer):
         if guess is None or any(ray.depth_of(guess) <= 0.0 for ray in rays):
             return None
         point = self._refine(guess, sightings)
-        information = self._information(point, sightings)
-        covariance = Matrix(self._covariance_inflation * np.linalg.inv(information))
-        return LandmarkInitialization(
+        stack = _Stack.at(point, sightings)
+        covariance = np.linalg.inv(stack.information)
+        # At the optimum the landmark follows the poses so as to stay there.
+        gain = covariance @ stack.wrt_landmark.T
+        return LandmarkPlacement(
             position=point,
-            wrt_pose=Matrix(np.zeros((point.DOF, sightings[-1].pose.DOF))),
-            measurement_covariance=Covariance.symmetrize(covariance),
+            wrt_poses=tuple(Matrix(-gain @ jacobian) for jacobian in stack.wrt_poses),
+            measurement_covariance=Covariance.symmetrize(
+                Matrix(self._covariance_inflation * covariance)
+            ),
+            constraint=stack.constraint(),
         )
 
     @staticmethod
@@ -89,37 +158,8 @@ class TriangulatingInitializer(LandmarkInitializer):
     ) -> Point[S, WorldFrame]:
         """Gauss-Newton on ``Σ ‖zᵢ ⊖ h(xᵢ, l)‖²_Rᵢ`` over the landmark ``l``."""
         for _ in range(self._iterations):
-            information = np.zeros((point.DOF, point.DOF))
-            gradient = np.zeros(point.DOF)
-            for sighting in sightings:
-                lin = sighting.observation.linearize(sighting.pose, point)
-                weighted = lin.wrt_landmark.T @ np.linalg.inv(
-                    self._noise(sighting, lin)
-                )
-                information += weighted @ lin.wrt_landmark
-                gradient += weighted @ lin.innovation
-            step = Vector(np.linalg.solve(information, gradient))
+            step = _Stack.at(point, sightings).step()
             point = point.oplus(step)
             if float(np.linalg.norm(step)) < 1e-9:
                 break
         return point
-
-    def _information[S: Space, A](
-        self, point: Point[S, WorldFrame], sightings: Sequence[Sighting[S, A]]
-    ) -> Matrix:
-        """``Σ Hᵢᵀ (Rᵢ + Hₓ Σₓ Hₓᵀ)⁻¹ Hᵢ`` over the sightings, at ``point``."""
-        information = np.zeros((point.DOF, point.DOF))
-        for sighting in sightings:
-            lin = sighting.observation.linearize(sighting.pose, point)
-            information += lin.wrt_landmark.T @ np.linalg.solve(
-                self._noise(sighting, lin), lin.wrt_landmark
-            )
-        return Matrix(information)
-
-    @staticmethod
-    def _noise[S: Space, A](
-        sighting: Sighting[S, A], lin: MeasurementLinearization
-    ) -> Matrix:
-        """Reading noise plus the uncertainty of the pose it was read from."""
-        pose_part = Covariance.propagate(lin.wrt_pose, sighting.pose_covariance)
-        return Matrix(lin.noise_covariance + pose_part)

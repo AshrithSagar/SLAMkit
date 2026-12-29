@@ -12,6 +12,7 @@ models are linearised is a pluggable ``Linearizer``. ``EkfSlam`` and
 # src/slamkit/estimation/gaussian/gaussian_slam.py
 
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 
 import numpy as np
 
@@ -27,20 +28,20 @@ from slamkit.estimation.gaussian.linearizer import (
     Linearizer,
     UnscentedLinearizer,
 )
-from slamkit.estimation.gaussian.state import GaussianSlamState
+from slamkit.estimation.gaussian.state import GaussianSlamState, PoseStamp
 from slamkit.estimation.management.base import KeepEverything, MapManager
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    Sighting,
+)
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
 from slamkit.probability.covariance import Covariance
 from slamkit.probability.unscented import UnscentedTransform
-from slamkit.sensing.observation import (
-    LandmarkInitialization,
-    MeasurementLinearization,
-    Observation,
-)
+from slamkit.sensing.observation import MeasurementLinearization, Observation
 
 __all__ = [
     "EkfSlam",
@@ -49,9 +50,18 @@ __all__ = [
 ]
 
 
-class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, None]):
+class GaussianSlam[S: Space, C: Control](
+    SlamEstimator[S, C], MapHypothesis[S, PoseStamp]
+):
     """Kalman-filter SLAM, composed from a motion model, a data associator, a
-    linearizer, a landmark initializer and a map manager."""
+    linearizer, a landmark initializer and a map manager.
+
+    A landmark that has been seen but not placed yet needs the poses it was seen
+    from. They stay in the state until it is placed, so that it enters the map
+    correlated with everything that its position depends on. At most
+    ``max_past_poses`` are kept, because each one makes every update slower.
+    Beyond that the oldest goes, and with it the pending sightings from there.
+    """
 
     def __init__(
         self,
@@ -63,7 +73,11 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
+        max_past_poses: int = 20,
     ) -> None:
+        if max_past_poses < 1:
+            raise ValueError("max_past_poses must be at least 1")
+        self._max_past_poses = max_past_poses
         self._map_manager = map_manager if map_manager is not None else KeepEverything()
         super().__init__(initializer, provisional=self._map_manager.starts_provisional)
         self._motion_model = motion_model
@@ -99,6 +113,7 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
 
     def update(self, observations: Sequence[Observation[S]]) -> None:
         self.assimilate(observations, self._associator)
+        self._keep_needed_poses()
         self._map_manager.manage(self, observations)
 
     def estimate(self) -> SlamEstimate[S]:
@@ -112,12 +127,8 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
     # ── MapHypothesis ─────────────────────────────────────────────────────────
 
     @property
-    def anchor(self) -> None:
-        return None
-
-    @property
-    def current_pose_covariance(self) -> Matrix:
-        return self._state.pose_covariance
+    def anchor(self) -> PoseStamp:
+        return self._state.now
 
     @property
     def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
@@ -152,19 +163,32 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization[S],
-        sightings: Sequence[Sighting[S, None]],
+        placement: LandmarkPlacement[S],
+        sightings: Sequence[Sighting[S, PoseStamp]],
     ) -> None:
-        self._state.augment(landmark_id, initialization)
+        """Augment the state by the landmark, as correlated with the poses that saw it
+        as its position depends on them, then learn what the sightings say about
+        these poses. Together that is all there is in the sightings."""
+        stamps = [sighting.anchor for sighting in sightings]
+        self._state.augment(
+            landmark_id,
+            placement.position,
+            self._state.embed_poses(stamps, placement.wrt_poses),
+            placement.measurement_covariance,
+        )
+        constraint = placement.constraint
+        if constraint is not None:
+            self._condition(
+                constraint.innovation,
+                self._state.embed_poses(stamps, constraint.wrt_poses),
+                constraint.noise_covariance,
+            )
 
     def add_known_landmark(
         self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
     ) -> None:
-        uncoupled = Matrix(np.zeros((belief.mean.DOF, self.current_pose.DOF)))
-        self._state.augment(
-            landmark_id,
-            LandmarkInitialization(belief.mean, uncoupled, belief.covariance),
-        )
+        independent = Matrix(np.zeros((belief.mean.DOF, self._state.dim)))
+        self._state.augment(landmark_id, belief.mean, independent, belief.covariance)
 
     def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
         return self._state.landmark(landmark_id)
@@ -184,6 +208,16 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
         self._state.drop(landmark_id)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _recall(self, sighting: Sighting[S, PoseStamp]) -> Sighting[S, PoseStamp]:
+        return replace(sighting, pose=self._state.pose_at(sighting.anchor))
+
+    def _keep_needed_poses(self) -> None:
+        """Keep the newest poses that pending sightings were made from, up to the
+        limit, and drop everything else."""
+        needed = sorted(self._pending_anchors())
+        self._forget_sightings(needed[: -self._max_past_poses])
+        self._state.retain_poses(needed[-self._max_past_poses :])
 
     def _condition(self, innovation: Vector, h: Matrix, r: Matrix) -> None:
         """The Kalman update, with the Joseph-form covariance for numerical robustness."""
@@ -208,6 +242,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
+        max_past_poses: int = 20,
     ) -> None:
         super().__init__(
             motion_model,
@@ -218,6 +253,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initializer,
             map_manager,
             prior_map,
+            max_past_poses,
         )
 
 
@@ -238,6 +274,7 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         transform: UnscentedTransform | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
+        max_past_poses: int = 20,
     ) -> None:
         super().__init__(
             motion_model,
@@ -248,4 +285,5 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initializer,
             map_manager,
             prior_map,
+            max_past_poses,
         )

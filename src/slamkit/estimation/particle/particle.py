@@ -25,15 +25,15 @@ from slamkit.estimation.belief import LandmarkBelief
 from slamkit.estimation.estimator import MapHypothesis
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
-from slamkit.initialization.base import LandmarkInitializer, Sighting
+from slamkit.initialization.base import (
+    LandmarkInitializer,
+    LandmarkPlacement,
+    Sighting,
+)
 from slamkit.motion.model import MotionLinearization
 from slamkit.probability.covariance import Covariance
 from slamkit.probability.gaussian import Gaussian, Innovation
-from slamkit.sensing.observation import (
-    LandmarkInitialization,
-    MeasurementLinearization,
-    Observation,
-)
+from slamkit.sensing.observation import MeasurementLinearization, Observation
 
 __all__ = [
     "Particle",
@@ -149,10 +149,6 @@ class Particle[S: Space](MapHypothesis[S, None]):
         return None
 
     @property
-    def current_pose_covariance(self) -> Matrix:
-        return self._pose_covariance
-
-    @property
     def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._pose
 
@@ -209,11 +205,13 @@ class Particle[S: Space](MapHypothesis[S, None]):
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization[S],
+        placement: LandmarkPlacement[S],
         sightings: Sequence[Sighting[S, None]],
     ) -> None:
+        """Given the trajectory, the sightings' poses are exact, and there is nothing
+        left to learn about them."""
         self._landmarks[landmark_id] = LandmarkBelief(
-            initialization.position, initialization.covariance()
+            placement.position, Covariance.symmetrize(placement.measurement_covariance)
         )
 
     def add_known_landmark(

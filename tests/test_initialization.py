@@ -1,18 +1,23 @@
 import math
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
+import pytest
 
-from slamkit.core import BodyFrame, Mat3, Planar, WorldFrame
-from slamkit.geometry import SE2, Point2
+from slamkit.core import BodyFrame, Planar, Spatial, Vector, WorldFrame
+from slamkit.geometry import SE2, SE3, NumericalJacobian, Point2, Point3, Pose
 from slamkit.initialization import (
     FallbackInitializer,
+    LandmarkPlacement,
     Sighting,
     SingleShotInitializer,
     TriangulatingInitializer,
 )
 from slamkit.sensing import (
     BearingModel,
+    DirectionModel,
     Measurement,
     PointObservation,
     PointSensor,
@@ -35,12 +40,32 @@ def look_from[M: Measurement[Any]](
         result.append(
             Sighting(
                 pose,
-                Mat3(np.zeros((3, 3))),
                 PointObservation(sensor, measurement),
                 None,
             )
         )
     return result
+
+
+def look_from_in_space(*xs: float) -> list[Sighting[Spatial, None]]:
+    """The same with a camera in space."""
+    camera = PointSensor("cam", DirectionModel(math.radians(0.5)))
+    landmark = Point3[WorldFrame](5.0, 3.0, 1.0)
+    poses = [
+        SE3[WorldFrame, BodyFrame].exp(Vector([x, 0.0, 0.1 * x, 0.1 * x, 0.0, 0.3]))
+        for x in xs
+    ]
+    return [
+        Sighting(
+            pose,
+            PointObservation(camera, camera.predict(pose, landmark).measurement),
+            None,
+        )
+        for pose in poses
+    ]
+
+
+LOOKS_IN_SPACE = look_from_in_space(0.0, 1.0, 2.0, 4.0)
 
 
 class TestSingleShot:
@@ -87,6 +112,89 @@ class TestTriangulation:
         assert np.trace(long.measurement_covariance) < np.trace(
             short.measurement_covariance
         )
+
+
+@pytest.mark.parametrize(
+    ("space", "sightings"),
+    [("plane", look_from(BEARING, 0.0, 1.0, 2.0, 4.0)), ("space", LOOKS_IN_SPACE)],
+)
+class TestPlacement:
+    """What a placement says about the poses, in the plane and in space."""
+
+    DELTAS = tuple(np.random.default_rng(0).normal(0.0, 1e-4, (4, 6)))
+
+    def moved(
+        self, sightings: Sequence[Sighting[Any, None]], sign: float
+    ) -> list[Sighting[Any, None]]:
+        """The same readings, from poses that are ``DELTAS`` away."""
+        return [
+            replace(s, pose=s.pose.oplus(Vector(sign * delta[: s.pose.DOF])))
+            for s, delta in zip(sightings, self.DELTAS, strict=True)
+        ]
+
+    def place(self, sightings: Sequence[Sighting[Any, None]]) -> LandmarkPlacement[Any]:
+        placement = TriangulatingInitializer().initialize(sightings)
+        assert placement is not None
+        return placement
+
+    def test_pose_jacobians(
+        self, space: str, sightings: Sequence[Sighting[Any, None]]
+    ) -> None:
+        placement = self.place(sightings)
+        assert len(placement.wrt_poses) == len(sightings)
+        for i, sighting in enumerate(sightings):
+
+            def position(pose: Pose[Any, WorldFrame, BodyFrame], i: int = i) -> Any:
+                others = list(sightings)
+                others[i] = replace(others[i], pose=pose)
+                return self.place(others).position
+
+            numeric = NumericalJacobian()(position, sighting.pose)
+            assert np.allclose(numeric, placement.wrt_poses[i], atol=1e-5)
+
+    def test_errors_of_the_poses_explain_that_of_the_landmark(
+        self, space: str, sightings: Sequence[Sighting[Any, None]]
+    ) -> None:
+        """The true poses are ``DELTAS`` away from those that the readings are
+        attributed to, and there is no other error."""
+        truth = self.place(sightings).position
+        placement = self.place(self.moved(sightings, -1.0))
+        constraint = placement.constraint
+        assert constraint is not None
+        deltas = [Vector(d[: sightings[0].pose.DOF]) for d in self.DELTAS]
+        shift = sum(j @ d for j, d in zip(placement.wrt_poses, deltas, strict=True))
+        misfit = sum(j @ d for j, d in zip(constraint.wrt_poses, deltas, strict=True))
+        error = truth.ominus(placement.position)
+        assert np.linalg.norm(error - shift) < 0.01 * np.linalg.norm(error)
+        assert np.linalg.norm(constraint.innovation) > 1e-3
+        assert np.linalg.norm(constraint.innovation - misfit) < 0.01 * np.linalg.norm(
+            constraint.innovation
+        )
+
+    def test_readings_are_used_up_exactly(
+        self, space: str, sightings: Sequence[Sighting[Any, None]]
+    ) -> None:
+        """Every reading goes into the landmark or into the constraint."""
+        placement = self.place(sightings)
+        constraint = placement.constraint
+        assert constraint is not None
+        readings = sum(s.observation.noise_covariance.shape[0] for s in sightings)
+        assert readings == placement.position.DOF + constraint.innovation.shape[0]
+
+
+def test_two_bearings_in_the_plane_leave_nothing_to_learn_about_the_poses() -> None:
+    placement = TriangulatingInitializer().initialize(look_from(BEARING, 0.0, 4.0))
+    assert placement is not None
+    assert placement.constraint is None
+
+
+def test_single_shot_depends_on_the_newest_pose_only() -> None:
+    placement = SingleShotInitializer().initialize(look_from(RANGE_BEARING, 0.0, 1.0))
+    assert placement is not None
+    assert placement.constraint is None
+    earlier, newest = placement.wrt_poses
+    assert not np.any(earlier)
+    assert np.any(newest)
 
 
 class TestFallback:
