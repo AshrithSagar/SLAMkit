@@ -24,14 +24,21 @@ class LandmarkTrack:
 
     added: int
     last_seen: int
-    sightings: int = 0
-    """In how many updates it was seen (once per update, however many sensors saw it)."""
+    seen_in: int = 0
+    """The updates it was seen in: bit ``n`` is set for update ``n``. A count would
+    not do, because two landmarks that are merged may share updates. One integer
+    takes a kilobyte for 8000 updates, and is quick to copy and to unite."""
     misses: int = 0
     """How often it should have been seen, but was not, since it last was."""
     confirmed: bool = True
     rivals: frozenset[LandmarkId] = frozenset()
     """Landmarks that one sensor saw at the same time as this one. A sensor sees
     each landmark once, so none of them is this landmark under another id."""
+
+    @property
+    def sightings(self) -> int:
+        """In how many updates it was seen (once per update, however many sensors saw it)."""
+        return self.seen_in.bit_count()
 
 
 class LandmarkTracks:
@@ -92,7 +99,7 @@ class LandmarkTracks:
             self._tracks[landmark_id] = replace(
                 track,
                 last_seen=self._now,
-                sightings=track.sightings + 1,
+                seen_in=track.seen_in | 1 << self._now,
                 misses=0,
                 rivals=track.rivals | (together - {landmark_id}),
             )
@@ -114,7 +121,7 @@ class LandmarkTracks:
         self._tracks[kept] = LandmarkTrack(
             added=min(a.added, b.added),
             last_seen=max(a.last_seen, b.last_seen),
-            sightings=a.sightings + b.sightings,
+            seen_in=a.seen_in | b.seen_in,
             misses=min(a.misses, b.misses),
             confirmed=a.confirmed or b.confirmed,
             rivals=(a.rivals | b.rivals) - {kept, absorbed},

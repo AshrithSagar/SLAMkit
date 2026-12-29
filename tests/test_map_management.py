@@ -551,6 +551,18 @@ class TestTracks:
         assert tracks[C].rivals == {A}
         assert tracks.provisional == {C}
 
+    def test_merge_counts_an_update_that_saw_both_once(self) -> None:
+        """Two sensors took one landmark for two, and later for one."""
+        tracks = LandmarkTracks()
+        tracks.start(A)
+        tracks.start(B)
+        tracks.advance([{A}, {B}])
+        tracks.advance([{A}, {B}])
+        tracks.advance([{A}])
+        tracks.advance([{B}])
+        tracks.merge(A, B)
+        assert tracks[A].sightings == tracks.now == 4
+
     def test_a_sighting_clears_the_misses(self) -> None:
         tracks = LandmarkTracks()
         tracks.start(A)
@@ -638,6 +650,14 @@ class TestLifeCycle:
         slam.update([see(5, 0, A)])
         assert slam.estimate().provisional == frozenset()
         assert set(slam.estimate().confirmed().landmarks) == {A}
+
+    def test_two_sensors_in_one_update_do_not_confirm(self) -> None:
+        second = PointSensor("second", CartesianModel(0.1, 0.1))
+        manager = ManagerSequence(MahalanobisMerging(), Confirmation(2))
+        slam = standing_robot(manager, [see(5, 0, A), see(5.1, 0, B, second)])
+        assert slam.estimate().provisional == {A}
+        slam.update([see(5, 0, A)])
+        assert slam.estimate().provisional == frozenset()
 
     def test_confirmed_after_enough_updates(self) -> None:
         slam = standing_robot(Confirmation(2), [see(5, 0, A), see(5, 3, B)])
