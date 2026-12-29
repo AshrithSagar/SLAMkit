@@ -14,10 +14,12 @@ import numpy as np
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.estimator import SlamEstimate
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.pipeline.dataset import GroundTruth
 from slamkit.pipeline.runner import RunResult
+from slamkit.probability.gaussian import Innovation
 
 __all__ = [
     "EvaluationReport",
@@ -37,12 +39,18 @@ class EvaluationReport:
     landmarks_matched: int
     landmarks_estimated: int
     landmarks_true: int
+    pose_nees: float
+    """Normalised estimation error squared of the final pose, ``eᵀ P⁻¹ e``. For a
+    consistent estimator it averages to the pose's degrees of freedom over many
+    runs; far above that, the estimator is over-confident. ``nan`` if the final
+    estimate carries no covariance, or a singular one."""
 
     def __str__(self) -> str:
         return (
             f"ATE {self.position_rmse:6.3f} m | heading {math.degrees(self.heading_rmse):5.2f}° | "
             f"final {self.final_position_error:6.3f} m | map RMSE {self.landmark_rmse:6.3f} m "
-            f"({self.landmarks_matched}/{self.landmarks_true} matched, {self.landmarks_estimated} estimated)"
+            f"({self.landmarks_matched}/{self.landmarks_true} matched, {self.landmarks_estimated} estimated) | "
+            f"NEES {self.pose_nees:6.1f}"
         )
 
 
@@ -75,6 +83,7 @@ class Evaluator:
             landmarks_matched=len(pairs),
             landmarks_estimated=len(result.final.landmarks),
             landmarks_true=len(truth.landmarks),
+            pose_nees=self._pose_nees(result.final, truth.trajectory[-1]),
         )
 
     @staticmethod
@@ -89,6 +98,15 @@ class Evaluator:
         pairs = list(zip(estimated, true, strict=True))
         positions = [e.position.distance_to(t.position) for e, t in pairs]
         return positions, [e.angle_to(t) for e, t in pairs]
+
+    @staticmethod
+    def _pose_nees[S: Space](
+        estimate: SlamEstimate[S], true: Pose[S, WorldFrame, BodyFrame]
+    ) -> float:
+        covariance = estimate.pose_covariance
+        if covariance is None or np.linalg.matrix_rank(covariance) < true.DOF:
+            return math.nan
+        return Innovation(true.ominus(estimate.pose), covariance).mahalanobis_squared()
 
     def _match_landmarks[S: Space](
         self,

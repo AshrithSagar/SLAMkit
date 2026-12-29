@@ -63,6 +63,11 @@ class GraphSlam[S: Space, C: Control](
     ``predict`` adds a pose and a between-factor; ``update`` adds landmark
     factors; every ``optimize_every`` updates the whole graph is re-solved
     (``0`` disables automatic optimisation -- call ``optimize()`` yourself).
+
+    With ``report_covariance`` an estimate made right after an optimisation
+    carries the pose covariance. It is off by default because it costs a
+    marginalisation; other estimates never carry it, because the graph then
+    holds measurements that its values do not reflect yet.
     """
 
     def __init__(
@@ -74,6 +79,7 @@ class GraphSlam[S: Space, C: Control](
         prior_covariance: Matrix | None = None,
         optimize_every: int = 1,
         initializer: LandmarkInitializer | None = None,
+        report_covariance: bool = False,
     ) -> None:
         if optimize_every < 0:
             raise ValueError("optimize_every must be non-negative")
@@ -82,7 +88,9 @@ class GraphSlam[S: Space, C: Control](
         self._associator = associator
         self._optimizer = optimizer if optimizer is not None else LevenbergMarquardt()
         self._optimize_every = optimize_every
+        self._report_covariance = report_covariance
         self._updates = 0
+        self._optimal = False
         self._graph = FactorGraph[S]()
         self._values = Values[S]()
         self._current = PoseKey(0)
@@ -113,6 +121,7 @@ class GraphSlam[S: Space, C: Control](
         result = self._optimizer.optimize(self._graph, self._values)
         self._values = result.values
         self._marginals = None
+        self._optimal = True
         return result
 
     # ── SlamEstimator ─────────────────────────────────────────────────────────
@@ -136,6 +145,11 @@ class GraphSlam[S: Space, C: Control](
             landmarks={
                 key.landmark_id: point for key, point in self._values.landmarks.items()
             },
+            pose_covariance=(
+                self._joint_covariance(self._current)
+                if self._report_covariance and self._optimal
+                else None
+            ),
         )
 
     def trajectory(self) -> Sequence[Pose[S, WorldFrame, BodyFrame]]:
@@ -202,6 +216,7 @@ class GraphSlam[S: Space, C: Control](
     def _add_factor(self, factor: Factor[S]) -> None:
         self._graph.add(factor)
         self._marginals = None
+        self._optimal = False
 
     def _joint_covariance(self, *keys: Key) -> Matrix:
         """Marginal covariance of ``keys`` from ``H⁻¹`` at the current values (cached
