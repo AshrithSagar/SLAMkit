@@ -14,6 +14,7 @@ from slamkit.motion import (
     Odometry3,
 )
 from slamkit.pipeline import Dataset
+from slamkit.probability import ChiSquare
 from slamkit.visualization import (
     BeliefRecorder,
     Chart,
@@ -103,6 +104,33 @@ class TestFigures:
             assert isinstance(panel, Chart)
             assert panel.y_range is not None
             assert np.all(np.isfinite(panel.y_range))
+
+    @pytest.mark.parametrize(
+        ("singular", "expected"),
+        [
+            (0, "of steps in the 95% interval"),
+            (4, f"of {STEPS - 4} defined steps in the 95% interval"),
+            (STEPS, "undefined: no covariance of full rank"),
+        ],
+    )
+    def test_undefined_nees_counts_neither_way(
+        self, ekf: Recording[Planar], singular: int, expected: str
+    ) -> None:
+        truth = drive().ground_truth
+        assert truth is not None
+        nees = PoseErrors.of(ekf, truth).nees[singular:]
+        low, high = (ChiSquare.quantile(p, 3) for p in (0.025, 0.975))
+        share = f"{np.mean((nees >= low) & (nees <= high)):.0%} " if len(nees) else ""
+        nothing = Matrix(np.zeros((3, 3)))
+        start, *moments = ekf.moments
+        certain = [
+            replace(m, belief=replace(m.belief, pose_covariance=nothing))
+            for m in moments[:singular]
+        ]
+        recording = replace(ekf, moments=(start, *certain, *moments[singular:]))
+        panel = ConsistencyFigure(truth, {"a": recording}).build().columns[0].panels[-1]
+        assert isinstance(panel, Chart)
+        assert panel.note == share + expected
 
     def test_legends_explain_each_mark_once(
         self, setting: Setting[Planar], ekf: Recording[Planar]

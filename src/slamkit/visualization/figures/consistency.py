@@ -153,8 +153,6 @@ class ConsistencyFigure[S: Space](FigureBuilder):
         low, high = (
             np.full(2, ChiSquare.quantile(p, errors.dof)) for p in (tail, 1.0 - tail)
         )
-        within = [low[0] <= value <= high[0] for value in errors.nees]
-        inside = sum(within) / len(within)
         return Chart(
             curves=(Curve(Role.ESTIMATE, errors.steps, errors.nees),),
             bands=(
@@ -168,9 +166,19 @@ class ConsistencyFigure[S: Space](FigureBuilder):
             ),
             levels=(Level(float(errors.dof), "expected"),),
             title="NEES",
-            note=f"{inside:.0%} of steps in the {self._INTERVAL:.0%} interval",
+            note=self._share_inside(errors.nees, float(low[0]), float(high[0])),
             y_range=(0.0, max(peak, 1.1 * float(high[0]))),
         )
+
+    def _share_inside(self, nees: Vector, low: float, high: float) -> str:
+        """Steps without a NEES say nothing about consistency either way, so they are
+        not counted, but the reader is told that there are some."""
+        known = [value for value in nees if not math.isnan(value)]
+        if not known:
+            return "undefined: no covariance of full rank"
+        inside = sum(low <= value <= high for value in known) / len(known)
+        steps = "steps" if len(known) == len(nees) else f"{len(known)} defined steps"
+        return f"{inside:.0%} of {steps} in the {self._INTERVAL:.0%} interval"
 
     @staticmethod
     def _axis(i: int, dof: int) -> tuple[str, str, float]:
