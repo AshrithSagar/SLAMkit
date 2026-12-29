@@ -1,6 +1,6 @@
 # Running on real datasets
 
-SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The loaders are tested on small hand-made files in the same formats; they have not yet been run on the real files.
+SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The g2o reader has been run on [published graphs](../results/pose-graphs.md). The MRCLAM reader is tested on small hand-made files only.
 
 ```sh
 uv sync --all-groups --extra sparse
@@ -55,12 +55,17 @@ Sightings of other robots are dropped. Each step's command is the average over t
 ```sh
 uv run --extra sparse python examples/optimize_g2o.py PATH
 uv run --extra sparse python examples/optimize_g2o.py PATH --output optimized.g2o
+uv run --extra sparse python examples/optimize_g2o.py PATH --start edges   # ignore the poses in the file
 ```
 
 Only `VERTEX_SE2`, `EDGE_SE2`, `VERTEX_SE3:QUAT`, `EDGE_SE3:QUAT` and `FIX` are read; anything else is an error, so that no constraint is silently lost. The files in the collection's TORO format are not g2o and are not read.
+
+Some files have edges only. Their poses then come from a `PoseInitializer`. The one there is, `SpanningTree`, chains the edges along the path with the fewest of them to each pose. Try it as well when a file's own poses are far off: `--start edges` does that, and on MIT it finds a much better optimum.
+
+An information matrix that is not positive definite is an error too, because it does not describe a measurement. In the copies of `cubicle` and `rim` that come with SE-Sync, about 30% of the edges have one, so these two files are not read.
 
 `FIX` becomes a prior with a standard deviation of 1 mm and 1 mrad, so a fixed vertex is held firmly but not rigidly. That only shows in files that fix several vertices, if edges about as precise as this disagree with them. `G2oFile(format, fixed_std=1e-5)` holds them tighter.
 
 The reported error is in SLAMkit's convention. It is close to half of g2o's χ², but not equal to it: see [decision 4](../decisions/0004-g2o-edges-are-between-factors.md).
 
-Expect about a minute for a few thousand poses. Nearly all of it is spent building the factors' Jacobians in Python, not solving.
+Expect ten seconds to a minute for a few thousand poses. Nearly all of it is spent building the factors' Jacobians in Python, not solving.

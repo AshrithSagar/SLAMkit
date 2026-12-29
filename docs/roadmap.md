@@ -12,11 +12,12 @@ What does not work well, what is missing, and what could come next. Nothing here
 - **Bearing-only filters are over-confident when the noise is high.** The median pose NEES of the EKF is 9 in 2D and 16 in 3D, where about 2.4 and 5.3 would be expected. It is linearisation error and vanishes with the noise. GraphSLAM does better, at 4 and 7. See the [results](results/bearing-only.md).
 - **A landmark straight ahead of a camera has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
 - **Bearing-only landmarks need tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped, and it never gets in.
-- **It is slow.** Poses, landmarks and factors are Python objects. Nearly all the time of a large graph goes into Jacobians, not into solving. A few thousand poses take about a minute.
+- **A pose graph with a poor start can end in the wrong optimum.** `SpanningTree` helps, but nothing here warns of it. See MIT and `torus3D` in the [results](results/pose-graphs.md).
+- **It is slow.** Poses, landmarks and factors are Python objects. Nearly all the time of a large graph goes into Jacobians, not into solving. A few thousand poses take ten seconds to a minute.
 
 ## What has not been tried
 
-- **Real recordings.** The MRCLAM and g2o readers are tested on small hand-made files. They have never been run on the real ones, so expect surprises.
+- **Real robot logs.** The MRCLAM reader is tested on small hand-made files. It has never been run on the real ones, so expect surprises. The g2o reader has: see the [results](results/pose-graphs.md).
 - **Large maps.** The benchmark worlds have 15 and 20 landmarks.
 - **Wrong models.** The simulator draws its noise from the very models that the estimators use. Real sensors have outliers and biases, and there is nothing here against them yet.
 
@@ -34,11 +35,12 @@ In rough order of use. Most have a place prepared for them:
 
 | Step                                                                     | Where it goes                         |
 | ------------------------------------------------------------------------ | ------------------------------------- |
-| Run the dataset readers on real files, and publish the results           | `slamkit.datasets`                    |
+| Run the MRCLAM reader on the real logs, and publish the results          | `slamkit.datasets`                    |
 | Find out why the UKF diverges                                            | `UnscentedLinearizer`                 |
 | Robust noise models, so that a wrong match pulls less                    | `Factor`                              |
 | Splitting a landmark, or taking back a match in a graph                  | `MapManager`, `MapHypothesis`         |
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
+| A start for pose graphs that solves for the rotations first              | `PoseInitializer`                     |
 | Iterated EKF                                                             | `Linearizer`                          |
 | Better resampling for FastSLAM, against depletion                        | `Resampler`                           |
 | A Schur-complement or incremental solver                                 | `LinearSolver`, `Optimizer`           |
