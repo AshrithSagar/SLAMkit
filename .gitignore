@@ -2,6 +2,9 @@
 
 .DS_Store
 
+# Downloaded datasets
+/data/
+
 
 # See https://github.com/github/gitignore
 

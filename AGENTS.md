@@ -88,7 +88,7 @@ If a change affects accuracy, run `examples/benchmark.py` before and after, over
 
 ## Do not
 
-- commit datasets, recordings or scratch files. Figures in `docs/assets/` come from `examples/visualize.py`; do not edit them by hand;
+- commit datasets, recordings or scratch files. Downloaded datasets go into `data/`, which git ignores. Figures in `docs/assets/` come from `examples/visualize.py`; do not edit them by hand;
 - add a dependency to the core. Optional ones go into an extra, and no `__init__.py` imports them;
 - start long benchmark sweeps unasked. The full 2D suite takes two to three minutes per seed;
 - write claims into the documentation that no code or result supports.

@@ -15,7 +15,7 @@ Five wheeled robots in a room with 15 barcoded landmarks, with motion-capture gr
 - Description: <https://asrl.utias.utoronto.ca/datasets/mrclam/>
 - Files: that page links to `ftp://asrl3.utias.utoronto.ca/MRCLAM/`. Many browsers no longer open FTP links; `wget` does.
 
-Unpack one recording. The directory you pass must hold `Barcodes.dat`, `Landmark_Groundtruth.dat` and `Robot1_Odometry.dat`, `Robot1_Measurement.dat`, `Robot1_Groundtruth.dat` (or the same for another robot).
+Unpack one recording, for example into `data/mrclam/`: git ignores `data/`. The directory you pass must hold `Barcodes.dat`, `Landmark_Groundtruth.dat` and `Robot1_Odometry.dat`, `Robot1_Measurement.dat`, `Robot1_Groundtruth.dat` (or the same for another robot).
 
 ```sh
 uv run --extra sparse python examples/run_mrclam.py PATH
