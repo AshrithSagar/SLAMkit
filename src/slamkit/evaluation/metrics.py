@@ -11,10 +11,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
-from slamkit.estimation.estimator import SlamEstimate
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.pipeline.dataset import GroundTruth
@@ -90,8 +90,25 @@ class Evaluator:
             landmarks_estimated=len(final.landmarks),
             landmarks_provisional=len(result.final.provisional),
             landmarks_true=len(truth.landmarks),
-            pose_nees=self._pose_nees(final, truth.trajectory[-1]),
+            pose_nees=self.pose_nees(
+                final.pose, final.pose_covariance, truth.trajectory[-1]
+            ),
         )
+
+    @staticmethod
+    def pose_nees[S: Space](
+        estimated: Pose[S, WorldFrame, BodyFrame],
+        covariance: Matrix | None,
+        true: Pose[S, WorldFrame, BodyFrame],
+    ) -> float:
+        """The squared pose error in units of ``covariance``, or ``nan`` without a
+        covariance to measure by. See ``EvaluationReport.pose_nees``."""
+        if covariance is None or np.linalg.matrix_rank(covariance) < true.DOF:
+            return math.nan
+        # Some estimators form it as a product, which round-off leaves asymmetric.
+        return Innovation(
+            true.ominus(estimated), Covariance.symmetrize(covariance)
+        ).mahalanobis_squared()
 
     @staticmethod
     def _trajectory_errors[S: Space](
@@ -105,18 +122,6 @@ class Evaluator:
         pairs = list(zip(estimated, true, strict=True))
         positions = [e.position.distance_to(t.position) for e, t in pairs]
         return positions, [e.angle_to(t) for e, t in pairs]
-
-    @staticmethod
-    def _pose_nees[S: Space](
-        estimate: SlamEstimate[S], true: Pose[S, WorldFrame, BodyFrame]
-    ) -> float:
-        covariance = estimate.pose_covariance
-        if covariance is None or np.linalg.matrix_rank(covariance) < true.DOF:
-            return math.nan
-        # Some estimators form it as a product, which round-off leaves asymmetric.
-        return Innovation(
-            true.ominus(estimate.pose), Covariance.symmetrize(covariance)
-        ).mahalanobis_squared()
 
     def _match_landmarks[S: Space](
         self,

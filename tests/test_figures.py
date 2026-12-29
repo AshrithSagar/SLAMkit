@@ -1,11 +1,13 @@
 """The ready-made figures, checked as data."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from recorded_runs import MOTION, MOTION3, STEPS, climb, drive
 
 from slamkit.association import KnownCorrespondence
-from slamkit.core import Planar, Spatial
+from slamkit.core import Matrix, Planar, Spatial
 from slamkit.estimation import EkfSlam, GraphSlam
 from slamkit.motion import (
     Odometry,
@@ -81,6 +83,26 @@ class TestFigures:
             for curve in panel.curves:
                 assert low <= float(curve.y.min())
                 assert float(curve.y.max()) <= high
+
+    def test_consistency_figure_skips_a_singular_covariance(
+        self, ekf: Recording[Planar]
+    ) -> None:
+        """As a particle filter has once all its particles share one pose."""
+        truth = drive().ground_truth
+        assert truth is not None
+        first, second, *rest = ekf.moments
+        certain = replace(second.belief, pose_covariance=Matrix(np.zeros((3, 3))))
+        moments = (first, replace(second, belief=certain), *rest)
+        recording = replace(ekf, moments=moments)
+        assert np.isnan(PoseErrors.of(recording, truth).nees).tolist() == [
+            True,
+            *[False] * (STEPS - 1),
+        ]
+        figure = ConsistencyFigure(truth, {"a": recording}).build()
+        for panel in figure:
+            assert isinstance(panel, Chart)
+            assert panel.y_range is not None
+            assert np.all(np.isfinite(panel.y_range))
 
     def test_legends_explain_each_mark_once(
         self, setting: Setting[Planar], ekf: Recording[Planar]

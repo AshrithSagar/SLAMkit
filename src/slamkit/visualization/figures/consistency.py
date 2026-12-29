@@ -16,9 +16,9 @@ import numpy as np
 
 from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.spaces import Space
+from slamkit.evaluation.metrics import Evaluator
 from slamkit.pipeline.dataset import GroundTruth
 from slamkit.probability.chi_square import ChiSquare
-from slamkit.probability.gaussian import Innovation
 from slamkit.visualization.figure import Band, Chart, Column, Curve, Figure, Level
 from slamkit.visualization.figures.base import FigureBuilder
 from slamkit.visualization.recording import Recording
@@ -43,27 +43,31 @@ class PoseErrors:
     deviations: Matrix
     """The standard deviation claimed for each error."""
     nees: Vector
-    """Normalised estimation error squared, ``eᵀ Σ⁻¹ e``."""
+    """Normalised estimation error squared, as ``Evaluator`` reports it."""
 
     @staticmethod
     def of[S: Space](recording: Recording[S], truth: GroundTruth[S]) -> PoseErrors:
         """Skips the first moment: the initial pose is given, not estimated."""
         steps: list[int] = []
-        innovations: list[Innovation] = []
+        errors: list[Vector] = []
+        deviations: list[Vector] = []
+        nees: list[float] = []
         for moment in recording:
             covariance = moment.belief.pose_covariance
             if moment.step == 0 or covariance is None:
                 continue
-            error = truth.trajectory[moment.step].ominus(moment.belief.pose)
+            pose, true = moment.belief.pose, truth.trajectory[moment.step]
             steps.append(moment.step)
-            innovations.append(Innovation(error, covariance))
+            errors.append(true.ominus(pose))
+            deviations.append(Vector(np.sqrt(np.diag(covariance))))
+            nees.append(Evaluator.pose_nees(pose, covariance, true))
         if not steps:
             raise ValueError("the recording has no pose covariances to check")
         return PoseErrors(
             Vector(np.array(steps, dtype=np.float64)),
-            Matrix(np.stack([i.residual for i in innovations])),
-            Matrix(np.stack([np.sqrt(np.diag(i.covariance)) for i in innovations])),
-            Vector([i.mahalanobis_squared() for i in innovations]),
+            Matrix(np.stack(errors)),
+            Matrix(np.stack(deviations)),
+            Vector(nees),
         )
 
     @property
@@ -98,7 +102,9 @@ class ConsistencyFigure[S: Space](FigureBuilder):
             ],
             axis=0,
         )
-        peak = max(float(e.nees.max()) for e in errors.values())
+        # Without a full-rank covariance there is no NEES, and nothing to draw.
+        known = [v for e in errors.values() for v in e.nees if not math.isnan(v)]
+        peak = float(max(known, default=0.0))
         return Figure(
             tuple(
                 Column(
