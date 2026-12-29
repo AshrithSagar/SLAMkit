@@ -1,0 +1,56 @@
+# Running on real datasets
+
+SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The loaders are tested on small hand-made files in the same formats; they have not yet been run on the real files.
+
+```sh
+uv sync --all-groups --extra sparse
+```
+
+The `sparse` extra is SciPy, for the sparse solver.
+
+## UTIAS MRCLAM
+
+Five wheeled robots in a room with 15 barcoded landmarks, with motion-capture ground truth.
+
+- Description: <https://asrl.utias.utoronto.ca/datasets/mrclam/>
+- Files: that page links to `ftp://asrl3.utias.utoronto.ca/MRCLAM/`. Many browsers no longer open FTP links; `wget` does.
+
+Unpack one recording. The directory you pass must hold `Barcodes.dat`, `Landmark_Groundtruth.dat` and `Robot1_Odometry.dat`, `Robot1_Measurement.dat`, `Robot1_Groundtruth.dat` (or the same for another robot).
+
+```sh
+uv run --extra sparse python examples/run_mrclam.py PATH
+uv run --extra sparse python examples/run_mrclam.py PATH --robot 3 --estimator graph --association jcbb
+uv run --extra sparse python examples/run_mrclam.py PATH --duration 0   # the whole recording
+```
+
+By default only the first 120 seconds are run, at steps of 0.1 s. The noise options (`--range-std`, `--bearing-std`, `--linear-noise`, `--angular-noise`) are starting points, not values from the dataset; tune them.
+
+Cite: Leung, Halpern, Barfoot and Liu, "The UTIAS multi-robot cooperative localization and mapping dataset", *IJRR* 30(8), 2011.
+
+In code:
+
+```python
+dataset = MrclamLoader(Path("..."), robot=1, time_step=0.1).load()
+result = SlamRunner(
+    EkfSlam(
+        UnicycleMotionModel(), KnownCorrespondence(), initial_pose=dataset.initial_pose
+    )
+).run(dataset)
+```
+
+Sightings of other robots are dropped. Each step's command is the average over the step, and a sighting joins the step that ends nearest to it, so it can be off by half a step.
+
+## g2o pose graphs
+
+- Luca Carlone's collection of 2D and 3D benchmarks (INTEL, MIT, M3500, sphere, torus, garage and others), with the papers to cite: <https://lucacarlone.mit.edu/datasets>
+
+```sh
+uv run --extra sparse python examples/optimize_g2o.py PATH
+uv run --extra sparse python examples/optimize_g2o.py PATH --output optimized.g2o
+```
+
+Only `VERTEX_SE2`, `EDGE_SE2`, `VERTEX_SE3:QUAT`, `EDGE_SE3:QUAT` and `FIX` are read; anything else is an error, so that no constraint is silently lost. The files in the collection's TORO format are not g2o and are not read.
+
+The reported error is in SLAMkit's convention. It is close to half of g2o's χ², but not equal to it: see [decision 4](../decisions/0004-g2o-edges-are-between-factors.md).
+
+Expect about a minute for a few thousand poses. Nearly all of it is spent building the factors' Jacobians in Python, not solving.

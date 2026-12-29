@@ -156,13 +156,17 @@ class G2oFile[S: Space]:
         self._fixed_std = fixed_std
 
     @staticmethod
-    def detect(path: Path) -> G2oFile[Planar] | G2oFile[Spatial]:
-        """The reader for the space of the file's first vertex."""
+    def detect_format(path: Path) -> PlanarG2oFormat | SpatialG2oFormat:
+        """The format of the space of the file's first vertex.
+
+        The two are different static types, so the caller can ``match`` on the
+        result and build a ``G2oFile`` of the right space in each branch.
+        """
         for record in RecordFile(path):
             if record.fields[0] == PlanarG2oFormat.VERTEX:
-                return G2oFile(PlanarG2oFormat())
+                return PlanarG2oFormat()
             if record.fields[0] == SpatialG2oFormat.VERTEX:
-                return G2oFile(SpatialG2oFormat())
+                return SpatialG2oFormat()
         raise ValueError(f"{path}: no SE2 or SE3 vertex")
 
     # ── Reading ───────────────────────────────────────────────────────────────

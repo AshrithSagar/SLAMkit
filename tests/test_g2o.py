@@ -94,11 +94,10 @@ class TestReading:
         assert pose_graph.graph.error(pose_graph.values) == pytest.approx(0.0)
 
     def test_detects_the_space(self, tmp_path: Path) -> None:
-        planar = G2oFile.detect(square_2d(tmp_path)).read(square_2d(tmp_path))
-        spatial_path = two_poses_3d(tmp_path, np.eye(6))
-        spatial = G2oFile.detect(spatial_path).read(spatial_path)
-        assert planar.values[PoseKey(0)].DOF == 3
-        assert spatial.values[PoseKey(0)].DOF == 6
+        planar = G2oFile.detect_format(square_2d(tmp_path))
+        spatial = G2oFile.detect_format(two_poses_3d(tmp_path, np.eye(6)))
+        assert isinstance(planar, PlanarG2oFormat)
+        assert isinstance(spatial, SpatialG2oFormat)
 
     def test_lowest_vertex_is_fixed_without_fix(self, tmp_path: Path) -> None:
         pose_graph = G2oFile(PlanarG2oFormat()).read(square_2d(tmp_path))
@@ -209,4 +208,4 @@ class TestMalformedFiles:
         path = tmp_path / "empty.g2o"
         path.write_text("")
         with pytest.raises(ValueError, match="no SE2 or SE3 vertex"):
-            G2oFile.detect(path)
+            G2oFile.detect_format(path)
