@@ -68,6 +68,12 @@ class GraphSlam[S: Space, C: Control](
     carries the pose covariance. It is off by default because it costs a
     marginalisation; other estimates never carry it, because the graph then
     holds measurements that its values do not reflect yet.
+
+    For the same reason association goes wrong between optimisations: the
+    marginals say that the pose is known well, but the pose has not moved to where
+    the measurements put it. An ``interim_optimizer`` runs on every update that is
+    not followed by a full optimisation. A single iteration is enough to keep up:
+    ``LevenbergMarquardt(max_iterations=1)``.
     """
 
     def __init__(
@@ -80,6 +86,7 @@ class GraphSlam[S: Space, C: Control](
         optimize_every: int = 1,
         initializer: LandmarkInitializer | None = None,
         report_covariance: bool = False,
+        interim_optimizer: Optimizer | None = None,
     ) -> None:
         if optimize_every < 0:
             raise ValueError("optimize_every must be non-negative")
@@ -88,6 +95,7 @@ class GraphSlam[S: Space, C: Control](
         self._associator = associator
         self._optimizer = optimizer if optimizer is not None else LevenbergMarquardt()
         self._optimize_every = optimize_every
+        self._interim_optimizer = interim_optimizer
         self._report_covariance = report_covariance
         self._updates = 0
         self._optimal = False
@@ -118,9 +126,7 @@ class GraphSlam[S: Space, C: Control](
         return self._values
 
     def optimize(self) -> OptimizationResult[S]:
-        result = self._optimizer.optimize(self._graph, self._values)
-        self._values = result.values
-        self._marginals = None
+        result = self._solve(self._optimizer)
         self._optimal = True
         return result
 
@@ -138,6 +144,8 @@ class GraphSlam[S: Space, C: Control](
         self._updates += 1
         if self._optimize_every and self._updates % self._optimize_every == 0:
             self.optimize()
+        elif self._interim_optimizer is not None:
+            self._solve(self._interim_optimizer)
 
     def estimate(self) -> SlamEstimate[S]:
         return SlamEstimate(
@@ -212,6 +220,12 @@ class GraphSlam[S: Space, C: Control](
             )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _solve(self, optimizer: Optimizer) -> OptimizationResult[S]:
+        result = optimizer.optimize(self._graph, self._values)
+        self._values = result.values
+        self._marginals = None
+        return result
 
     def _add_factor(self, factor: Factor[S]) -> None:
         self._graph.add(factor)

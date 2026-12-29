@@ -15,7 +15,13 @@ from slamkit.association import (
 )
 from slamkit.core import Planar, Vector
 from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, SlamEstimator, UkfSlam
-from slamkit.estimation.graph import LandmarkKey, PoseKey, Values
+from slamkit.estimation.graph import (
+    LandmarkKey,
+    LevenbergMarquardt,
+    Optimizer,
+    PoseKey,
+    Values,
+)
 from slamkit.estimation.particle import (
     MotionProposal,
     MultinomialResampler,
@@ -185,6 +191,16 @@ def test_graph_trajectory_has_one_pose_per_step() -> None:
         GraphSlam(MOTION, KnownCorrespondence()), runtime_checks=False
     ).run(dataset)
     assert len(result.trajectory) == len(dataset) + 1
+
+
+@pytest.mark.parametrize("interim", [None, LevenbergMarquardt(max_iterations=1)])
+def test_interim_optimizer_keeps_the_graph_current(interim: Optimizer | None) -> None:
+    slam = GraphSlam(
+        MOTION, KnownCorrespondence(), optimize_every=100, interim_optimizer=interim
+    )
+    SlamRunner(slam, runtime_checks=False).run(simulate(tagged=True))
+    now = slam.graph.error(slam.values)
+    assert (now < 1.05 * slam.optimize().final_error) == (interim is not None)
 
 
 def test_graph_noise_models_are_statistically_consistent() -> None:
