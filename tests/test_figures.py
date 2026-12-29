@@ -158,6 +158,16 @@ class TestFigures:
             assert isinstance(panel, Scene)
             np.testing.assert_allclose(panel.extent.size, 5.0)
 
+    def test_snapshots_only_show_steps_that_were_recorded(
+        self, plane: Dataset[Planar, Odometry], setting: Setting[Planar]
+    ) -> None:
+        """Otherwise a panel called "step 8" would show step 5."""
+        source = GaussianSource(EkfSlam(MOTION, KnownCorrespondence()))
+        thinned = BeliefRecorder[Planar, Odometry].record(source, plane, every=5)
+        SnapshotFigure(setting, thinned, {5: "step 5", STEPS: "the end"}).build()
+        with pytest.raises(ValueError, match=r"step 8 was not recorded.* 5 and 10"):
+            SnapshotFigure(setting, thinned, {8: "step 8"}).build()
+
     def test_snapshots_do_not_state_an_unknown_deviation(
         self, plane: Dataset[Planar, Odometry], setting: Setting[Planar]
     ) -> None:

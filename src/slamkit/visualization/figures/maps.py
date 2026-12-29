@@ -108,6 +108,9 @@ class SnapshotFigure[S: Space](FigureBuilder):
     """One run at several moments, each with the belief in full: the particles of a
     particle filter, the constraints of a graph.
 
+    A recording that was thinned out may lack a step. That is an error, because the
+    panel would show another one under a name that was meant for this one.
+
     ``window`` zooms in: panels then show that many metres around the robot.
     """
 
@@ -128,7 +131,7 @@ class SnapshotFigure[S: Space](FigureBuilder):
         return Figure.grid(panels, self.columns, self.title, self.subtitle, self.size)
 
     def _panel(self, step: int, name: str) -> Scene[S]:
-        moment = self.recording.at(step)
+        moment = self._recorded(step)
         deviation = moment.belief.position_deviation
         elements: tuple[SceneElement[S], ...] = (
             *self.setting.world(),
@@ -144,6 +147,16 @@ class SnapshotFigure[S: Space](FigureBuilder):
             "" if math.isnan(deviation) else f"σ {deviation:.2f} m",
             self._bounds(moment),
         )
+
+    def _recorded(self, step: int) -> Moment[S]:
+        moment = self.recording.at(step)
+        if moment.step != step:
+            later = [str(m.step) for m in self.recording if m.step > step][:1]
+            nearest = " and ".join([str(moment.step), *later])
+            raise ValueError(
+                f"step {step} was not recorded; the nearest recorded: {nearest}"
+            )
+        return moment
 
     def _bounds(self, moment: Moment[S]) -> Bounds | None:
         if self.window is None:
