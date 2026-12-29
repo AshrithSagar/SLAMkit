@@ -43,6 +43,18 @@ __all__ = [
 class Particle[S: Space](MapHypothesis[S, None]):
     """A pose (sample or Gaussian prior), its log-weight, and its own landmark map.
 
+    The weight says how likely the particle's readings are, given its trajectory
+    and its opinion of which landmark each one was of. The readings that put a
+    landmark into the map count as one, whatever they were: there was nothing to
+    compare them with. Merging takes that back. Once two landmarks are one, the
+    readings that introduced the second have to agree with the first, and the
+    weight becomes what it would be if they had been matched at once. So particles
+    that merge, that do not, and that never had a duplicate can be compared.
+
+    Removing a landmark leaves the weight alone, because the readings were made all
+    the same. A particle whose duplicate outlives the original therefore never pays
+    for it.
+
     Landmark beliefs are immutable, so copying a particle on resampling is a
     shallow dictionary copy.
     """
@@ -65,6 +77,7 @@ class Particle[S: Space](MapHypothesis[S, None]):
         self._landmarks: dict[LandmarkId, LandmarkBelief[S]] = (
             dict(landmarks) if landmarks else {}
         )
+        self._introductions: dict[LandmarkId, float] = {}
         for landmark_id in self._landmarks:
             self._tracks.start_known(landmark_id)
 
@@ -101,6 +114,7 @@ class Particle[S: Space](MapHypothesis[S, None]):
             self._pose_covariance,
             self._initializer,
         )
+        twin._introductions = dict(self._introductions)
         twin._inherit(self)
         return twin
 
@@ -213,6 +227,7 @@ class Particle[S: Space](MapHypothesis[S, None]):
         self._landmarks[landmark_id] = LandmarkBelief(
             placement.position, Covariance.symmetrize(placement.measurement_covariance)
         )
+        self._introductions[landmark_id] = self._introduction(placement, sightings)
 
     def add_known_landmark(
         self, landmark_id: LandmarkId, belief: LandmarkBelief[S]
@@ -224,16 +239,32 @@ class Particle[S: Space](MapHypothesis[S, None]):
 
     def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
         """The product of the two Gaussians, which are independent given the
-        trajectory. The particle's weight does not change."""
+        trajectory. Its integral is how likely the two are to be in one place, and
+        goes into the weight, along with what the later one's introduction was let
+        off (see the class)."""
         a, b = self._landmarks[kept], self._landmarks.pop(absorbed)
-        gain = np.linalg.solve(a.covariance + b.covariance, a.covariance).T
+        difference = b.mean.ominus(a.mean)
+        spread = Matrix(a.covariance + b.covariance)
+        gain = np.linalg.solve(spread, a.covariance).T
         self._landmarks[kept] = LandmarkBelief(
-            a.mean.oplus(Vector(gain @ b.mean.ominus(a.mean))),
+            a.mean.oplus(Vector(gain @ difference)),
             Covariance.symmetrize(Matrix(gain @ b.covariance)),
+        )
+        earlier, later = sorted(
+            (kept, absorbed), key=lambda landmark_id: self._tracks[landmark_id].added
+        )
+        introductions = {
+            landmark_id: self._introductions.pop(landmark_id, 0.0)
+            for landmark_id in (earlier, later)
+        }
+        self._introductions[kept] = introductions[earlier]
+        self._log_weight += (
+            Innovation(difference, spread).log_likelihood() + introductions[later]
         )
 
     def _drop(self, landmark_id: LandmarkId) -> None:
         del self._landmarks[landmark_id]
+        self._introductions.pop(landmark_id, None)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -241,6 +272,32 @@ class Particle[S: Space](MapHypothesis[S, None]):
     def _certain(pose: Pose[S, WorldFrame, BodyFrame]) -> Matrix:
         """The covariance of a pose that is known exactly."""
         return Matrix(np.zeros((pose.DOF, pose.DOF)))
+
+    @staticmethod
+    def _introduction(
+        placement: LandmarkPlacement[S], sightings: Sequence[Sighting[S, None]]
+    ) -> float:
+        """The log-likelihood of the readings that placed a landmark, had it been
+        equally likely to be anywhere: ``log ∫ Πᵢ p(zᵢ | l) dl``, to second order
+        around the placement.
+
+        For a single range-bearing reading that is the logarithm of the range. It
+        turns a density over positions into one over readings.
+        """
+        fit = 0.0
+        for sighting, wrt_pose in zip(sightings, placement.wrt_poses, strict=True):
+            if not np.any(wrt_pose):  # the placement did without this one
+                continue
+            linearization = sighting.observation.linearize(
+                sighting.pose, placement.position
+            )
+            fit += Innovation(
+                linearization.innovation, linearization.noise_covariance
+            ).log_likelihood()
+        _, log_volume = np.linalg.slogdet(
+            2.0 * np.pi * placement.measurement_covariance
+        )
+        return fit + 0.5 * float(log_volume)
 
     def _linearize(
         self, observation: Observation[S], landmark_id: LandmarkId

@@ -63,6 +63,7 @@ from slamkit.motion import (
 )
 from slamkit.probability import ChiSquare
 from slamkit.sensing import (
+    BearingModel,
     CartesianModel,
     Observation,
     PointObservation,
@@ -74,8 +75,8 @@ from slamkit.sensing import (
     Sensor,
 )
 
-A, B, C = LandmarkId(0), LandmarkId(1), LandmarkId(2)
-"""``A`` and ``B`` are one landmark under two ids; ``C`` is another."""
+A, B, C, D = LandmarkId(0), LandmarkId(1), LandmarkId(2), LandmarkId(3)
+"""``A`` and ``B`` (and ``D``) are one landmark under several ids; ``C`` is another."""
 
 
 @dataclass(frozen=True)
@@ -260,6 +261,116 @@ class TestMerge:
         assert np.allclose(particle.landmarks[A].covariance, covariance)
         assert np.allclose(particle.landmarks[A].mean.to_vector(), mean)
         assert particle.landmarks[C] is other
+
+    @staticmethod
+    def follow[S: Space](
+        world: World[S, Any], sensor: Sensor[S], relabel: bool
+    ) -> Particle[S]:
+        """A particle that knows the true trajectory, after all readings."""
+        rng = np.random.default_rng(0)
+        particle = Particle(world.motion_model.geometry.identity())
+        for i in range(6):
+            particle.move_to(world.motion_model.predict(particle.pose, world.control))
+            tag = A if i < 3 or relabel else B
+            reading = sensor.observe(particle.pose, world.landmark, tag, rng)
+            assert reading is not None
+            particle.assimilate([reading], KnownCorrespondence())
+        return particle
+
+    def test_particle_weighs_as_if_association_had_been_right(self) -> None:
+        """Exactly so for a linear sensor."""
+        sensor = PointSensor("stereo", CartesianModel(0.1, 0.2))
+        split = self.follow(PLANE, sensor, relabel=False)
+        right = self.follow(PLANE, sensor, relabel=True)
+        assert split.log_weight != pytest.approx(right.log_weight, abs=0.1)
+        split.merge(A, B)
+        assert split.log_weight == pytest.approx(right.log_weight, abs=1e-9)
+
+    @pytest.mark.parametrize(("kept", "absorbed"), [(A, B), (B, A)])
+    @pytest.mark.parametrize(
+        ("world", "sensor"),
+        [
+            (PLANE, PointSensor("lidar", RangeBearingModel(0.001, 0.0002))),
+            (
+                SPACE,
+                PointSensor("lidar", RangeBearingElevationModel(0.001, 0.0002, 0.0002)),
+            ),
+        ],
+        ids=["planar", "spatial"],
+    )
+    def test_particles_that_merged_and_that_matched_at_once_compare(
+        self,
+        world: World[Any, Any],
+        sensor: Sensor[Any],
+        kept: LandmarkId,
+        absorbed: LandmarkId,
+    ) -> None:
+        """The densities are over angles in one and over positions in the other, which
+        differ by a factor of the range (in space: about its square). The sensor is
+        precise because the two agree up to linearisation."""
+        split = self.follow(world, sensor, relabel=False)
+        right = self.follow(world, sensor, relabel=True)
+        split.merge(kept, absorbed)
+        assert split.log_weight == pytest.approx(right.log_weight, abs=0.01)
+
+    def test_particle_weight_does_not_depend_on_the_order_of_merges(self) -> None:
+        sensor = PointSensor("stereo", CartesianModel(0.1, 0.2))
+        weights: list[float] = []
+        for merges in ([], [(A, B), (A, D)], [(D, B), (A, D)], [(B, D), (B, A)]):
+            names = [A, A, B, B, D, D] if merges else [A] * 6
+            particle = Particle(SE2[WorldFrame, BodyFrame]())
+            rng = np.random.default_rng(0)
+            for name in names:
+                reading = sensor.observe(particle.pose, PLANE.landmark, name, rng)
+                assert reading is not None
+                particle.assimilate([reading], KnownCorrespondence())
+            for kept, absorbed in merges:
+                particle.merge(kept, absorbed)
+            weights.append(particle.log_weight)
+        assert weights == pytest.approx([weights[0]] * 4)
+
+    def test_particles_that_merge_keep_their_order(self) -> None:
+        """Weights of a whole filter, against the filter that was never wrong."""
+
+        def drive(relabel: bool) -> FastSlam[Planar, Odometry]:
+            slam = FastSlam(
+                PLANE.motion_model,
+                KnownCorrespondence(),
+                np.random.default_rng(0),
+                num_particles=5,
+                resample_threshold=0.0,
+            )
+            PLANE.drive(slam, relabel)
+            return slam
+
+        split, right = drive(relabel=False), drive(relabel=True)
+        for particle in split.particles:
+            particle.merge(A, B)
+        assert np.allclose(split.weights(), right.weights(), atol=0.005)
+
+    def test_particle_that_triangulated_weighs_the_same(self) -> None:
+        """Several sightings place such a landmark, and each of them counts."""
+        eye = PointSensor("eye", BearingModel(0.01))
+        weights: list[float] = []
+        for second in (A, B):
+            rng = np.random.default_rng(1)
+            particle = Particle(SE2[WorldFrame, BodyFrame]())
+            for i in range(24):
+                particle.move_to(SE2[WorldFrame, BodyFrame](0.5 * i, 0.0, 0.0))
+                name = A if i < 12 else second
+                reading = eye.observe(particle.pose, PLANE.landmark, name, rng)
+                assert reading is not None
+                particle.assimilate([reading], KnownCorrespondence())
+            if second == B:
+                particle.merge(A, B)
+            weights.append(particle.log_weight)
+        assert weights[1] == pytest.approx(weights[0], abs=0.15)
+
+    def test_removing_leaves_the_particle_weight(self) -> None:
+        particle = self.follow(PLANE, PLANE.sensor, relabel=False)
+        before = particle.log_weight
+        particle.remove(A)
+        assert particle.log_weight == before
 
     def test_rejects_merging_a_landmark_with_itself(self) -> None:
         slam = EkfSlam(PLANE.motion_model, KnownCorrespondence())
