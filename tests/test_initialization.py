@@ -6,15 +6,28 @@ from typing import Any
 import numpy as np
 import pytest
 
-from slamkit.core import BodyFrame, Planar, Spatial, Vector, WorldFrame
+from slamkit.association import KnownCorrespondence
+from slamkit.core import (
+    BodyFrame,
+    LandmarkId,
+    Matrix,
+    Planar,
+    Space,
+    Spatial,
+    Vector,
+    WorldFrame,
+)
+from slamkit.estimation import GraphSlam, PriorMap
 from slamkit.geometry import SE2, SE3, NumericalJacobian, Point, Point2, Point3, Pose
 from slamkit.initialization import (
     FallbackInitializer,
+    LandmarkInitializer,
     LandmarkPlacement,
     Sighting,
     SingleShotInitializer,
     TriangulatingInitializer,
 )
+from slamkit.motion import Odometry, OdometryMotionModel
 from slamkit.sensing import (
     BearingModel,
     DirectionModel,
@@ -271,3 +284,42 @@ class TestFallback:
         assert standard.initialize(look_from(RANGE_BEARING, 0.0)) is not None
         assert standard.initialize(look_from(BEARING, 0.0)) is None
         assert standard.initialize(look_from(BEARING, 0.0, 4.0)) is not None
+
+
+class _Listener(LandmarkInitializer):
+    """Never places anything; remembers the poses it was last asked about."""
+
+    def __init__(self) -> None:
+        self.poses: list[object] = []
+
+    def initialize[S: Space, A](
+        self, sightings: Sequence[Sighting[S, A]]
+    ) -> LandmarkPlacement[S] | None:
+        self.poses = [sighting.pose for sighting in sightings]
+        return None
+
+
+def test_graph_places_a_landmark_from_its_corrected_poses() -> None:
+    """The robot moved 1.2 m a step where odometry says 1 m. A surveyed landmark
+    tells, and the poses that saw the pending one are corrected."""
+    listener = _Listener()
+    known, pending = LandmarkId(0), LandmarkId(1)
+    where = Point2[WorldFrame](9.0, 4.0)
+    slam = GraphSlam(
+        OdometryMotionModel(translation_noise=0.1),
+        KnownCorrespondence(),
+        initializer=listener,
+        prior_map=PriorMap.surveyed({known: where}, Matrix(np.eye(2) * 1e-6)),
+    )
+    rng = np.random.default_rng(0)
+    for step in range(1, 5):
+        true = SE2[WorldFrame, BodyFrame](1.2 * step, 0.0, 0.0)
+        beacon = RANGE_BEARING.observe(true, where, known, rng)
+        sighting = BEARING.observe(true, LANDMARK, pending, rng)
+        assert beacon is not None and sighting is not None
+        slam.predict(Odometry(1.0, 0.0, 0.0))
+        corrected = slam.trajectory()
+        slam.update([beacon, sighting])
+        assert len(listener.poses) == step
+        for recalled, pose in zip(listener.poses, corrected[1:], strict=True):
+            assert recalled is pose

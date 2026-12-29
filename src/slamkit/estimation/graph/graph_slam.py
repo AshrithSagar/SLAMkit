@@ -11,6 +11,7 @@ three backends (at the highest cost).
 # src/slamkit/estimation/graph/graph_slam.py
 
 from collections.abc import Collection, Sequence
+from dataclasses import replace
 
 import numpy as np
 
@@ -274,6 +275,9 @@ class GraphSlam[S: Space, C: Control](
         self._invalidate()
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _recall(self, sighting: Sighting[S, PoseKey]) -> Sighting[S, PoseKey]:
+        return replace(sighting, pose=self._values[sighting.anchor])
 
     def _solve(self, optimizer: Optimizer) -> OptimizationResult[S]:
         result = optimizer.optimize(self._graph, self._values)
