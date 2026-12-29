@@ -72,6 +72,7 @@ class Options:
     suite: str
     scenario: str
     estimator: str
+    baseline: bool
     workers: int
     json: Path | None
     csv: Path | None
@@ -86,6 +87,11 @@ class Options:
         parser.add_argument("--scenario", default="", help="part of a scenario's title")
         parser.add_argument(
             "--estimator", default="", help="part of an estimator's name"
+        )
+        parser.add_argument(
+            "--baseline",
+            action="store_true",
+            help="without the measures against duplicate landmarks",
         )
         parser.add_argument("--workers", type=int, default=1, help="processes")
         parser.add_argument("--json", type=Path, help="write every trial here")
@@ -104,15 +110,17 @@ class Options:
 class Main:
     def __init__(self, options: Options) -> None:
         self._options = options
-        self._console = Console()
+        # Piped output has no width of its own, and the tables need some.
+        self._console = Console(width=max(Console().width, 110))
 
     def run(self) -> None:
         options = self._options
         if options.suite == "3d":
-            result = self._run(SpatialSuite())
+            result = self._run(SpatialSuite(options.baseline))
         else:
-            result = self._run(PlanarSuite())
-        self._console.print(result.table())
+            result = self._run(PlanarSuite(options.baseline))
+        for table in result.tables():
+            self._console.print(table)
         if options.json is not None:
             options.json.write_text(result.to_json())
         if options.csv is not None:

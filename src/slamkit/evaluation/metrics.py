@@ -39,6 +39,9 @@ class EvaluationReport:
     """RMSE over matched landmarks (``nan`` if none were matched)."""
     landmarks_matched: int
     landmarks_estimated: int
+    """Landmarks the estimator vouches for: all of them, or only the confirmed ones
+    if it tells the two apart."""
+    landmarks_provisional: int
     landmarks_true: int
     pose_nees: float
     """Normalised estimation error squared of the final pose, ``eᵀ P⁻¹ e``. For a
@@ -62,7 +65,8 @@ class Evaluator:
     initial pose, so the gauge is already fixed. Landmarks are matched by id
     when ids are meaningful (known correspondence); otherwise pass
     ``match_radius`` to match each estimate to its nearest unclaimed true
-    landmark within that distance.
+    landmark within that distance. Only confirmed landmarks are scored; without a
+    map manager that makes the distinction, that is all of them.
     """
 
     def __init__(self, match_radius: float | None = None) -> None:
@@ -74,7 +78,8 @@ class Evaluator:
         position_errors, heading_errors = self._trajectory_errors(
             result.trajectory, truth.trajectory
         )
-        pairs = self._match_landmarks(result.final.landmarks, truth.landmarks)
+        final = result.final.confirmed()
+        pairs = self._match_landmarks(final.landmarks, truth.landmarks)
         landmark_errors = [estimated.distance_to(true) for estimated, true in pairs]
         return EvaluationReport(
             position_rmse=self._rms(position_errors),
@@ -82,9 +87,10 @@ class Evaluator:
             final_position_error=position_errors[-1],
             landmark_rmse=self._rms(landmark_errors),
             landmarks_matched=len(pairs),
-            landmarks_estimated=len(result.final.landmarks),
+            landmarks_estimated=len(final.landmarks),
+            landmarks_provisional=len(result.final.provisional),
             landmarks_true=len(truth.landmarks),
-            pose_nees=self._pose_nees(result.final, truth.trajectory[-1]),
+            pose_nees=self._pose_nees(final, truth.trajectory[-1]),
         )
 
     @staticmethod

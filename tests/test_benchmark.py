@@ -70,7 +70,7 @@ def test_runs_every_combination_and_summarises_it() -> None:
     assert ekf.landmarks_estimated.mean == 4.0
     assert not math.isnan(ekf.pose_nees.mean)
     assert math.isnan(graph.pose_nees.mean)  # covariance is opt-in there
-    assert result.table().row_count == 2
+    assert [table.row_count for table in result.tables()] == [2]
 
 
 def test_result_does_not_depend_on_the_number_of_workers() -> None:

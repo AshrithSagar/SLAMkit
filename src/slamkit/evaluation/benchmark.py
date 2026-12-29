@@ -23,6 +23,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 
 import numpy as np
+from rich.box import SIMPLE_HEAD
 from rich.console import Console
 from rich.progress import track
 from rich.table import Table
@@ -30,6 +31,7 @@ from rich.table import Table
 from slamkit.association.base import DataAssociator
 from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import SlamEstimator
+from slamkit.estimation.management import KeepEverything, MapManager
 from slamkit.evaluation.metrics import EvaluationReport, Evaluator
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
@@ -61,6 +63,9 @@ class Assembly[S: Space, C: Control]:
 
     motion_model: MotionModel[S, C]
     associator: DataAssociator
+    map_manager: MapManager
+    tagged: bool
+    """Whether readings come with the identity of their landmark."""
     rng: np.random.Generator
 
 
@@ -74,13 +79,15 @@ class Experiment[S: Space, C: Control]:
 
 @dataclass(frozen=True, slots=True)
 class Scenario[S: Space]:
-    """Which sensors the robot carries, and how landmarks are identified."""
+    """Which sensors the robot carries, how landmarks are identified, and what is
+    done about duplicates."""
 
     title: str
     sensors: Sequence[Sensor[S]]
     tagged: bool
     associator: Callable[[], DataAssociator]
     evaluator: Evaluator
+    map_manager: Callable[[], MapManager] = KeepEverything
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +146,11 @@ class BenchmarkSuite[S: Space, C: Control](ABC):
             raise ValueError("a benchmark needs ground truth")
         estimator = experiment.factory(
             Assembly(
-                self.motion_model, scenario.associator(), np.random.default_rng(seed)
+                self.motion_model,
+                scenario.associator(),
+                scenario.map_manager(),
+                scenario.tagged,
+                np.random.default_rng(seed),
             )
         )
         result = SlamRunner(estimator, runtime_checks=False).run(dataset)
@@ -174,7 +185,7 @@ class Statistic:
     def format(self, decimals: int) -> str:
         if math.isnan(self.mean):
             return "-"
-        spread = "" if math.isnan(self.std) else f" ± {self.std:.{decimals}f}"
+        spread = "" if math.isnan(self.std) else f"±{self.std:.{decimals}f}"
         return f"{self.mean:.{decimals}f}{spread}"
 
 
@@ -190,6 +201,7 @@ class Summary:
     landmark_rmse: Statistic
     landmarks_matched: Statistic
     landmarks_estimated: Statistic
+    landmarks_provisional: Statistic
     landmarks_true: Statistic
     pose_nees: Statistic
     seconds: Statistic
@@ -207,6 +219,9 @@ class Summary:
             landmark_rmse=Statistic.of(r.landmark_rmse for r in reports),
             landmarks_matched=Statistic.of(r.landmarks_matched for r in reports),
             landmarks_estimated=Statistic.of(r.landmarks_estimated for r in reports),
+            landmarks_provisional=Statistic.of(
+                r.landmarks_provisional for r in reports
+            ),
             landmarks_true=Statistic.of(r.landmarks_true for r in reports),
             pose_nees=Statistic.of(r.pose_nees for r in reports),
             seconds=Statistic.of(trial.seconds for trial in trials),
@@ -224,45 +239,49 @@ class BenchmarkResult:
             groups.setdefault((trial.scenario, trial.experiment), []).append(trial)
         return [Summary.of(trials) for trials in groups.values()]
 
-    def table(self, title: str | None = None) -> Table:
-        table = Table(title=title, caption="mean ± standard deviation over the seeds")
-        for column in ("scenario", "estimator"):
-            table.add_column(column)
-        for column in (
-            "seeds",
-            "ATE [m]",
-            "heading [°]",
-            "map RMSE [m]",
-            "matched",
-            "estimated",
-            "true",
-            "pose NEES",
-            "time [s]",
-        ):
-            table.add_column(column, justify="right", no_wrap=True)
-        previous: str | None = None
+    def tables(self) -> Sequence[Table]:
+        """One per scenario, with a row for each estimator."""
+        tables: dict[str, Table] = {}
         for summary in self.summaries():
-            starts = summary.scenario != previous
-            if starts and previous is not None:
-                table.add_section()
-            previous = summary.scenario
-            heading = Statistic(
+            if summary.scenario not in tables:
+                tables[summary.scenario] = self._empty_table(summary)
+            degrees = Statistic(
                 math.degrees(summary.heading_rmse.mean),
                 math.degrees(summary.heading_rmse.std),
             )
-            table.add_row(
-                summary.scenario if starts else "",
+            tables[summary.scenario].add_row(
                 summary.experiment,
-                str(len(summary.seeds)),
                 summary.position_rmse.format(2),
-                heading.format(1),
+                degrees.format(1),
                 summary.landmark_rmse.format(2),
                 summary.landmarks_matched.format(1),
                 summary.landmarks_estimated.format(1),
-                f"{summary.landmarks_true.mean:.0f}",
+                f"{summary.landmarks_provisional.mean:.1f}",
                 summary.pose_nees.format(1),
                 summary.seconds.format(1),
             )
+        return list(tables.values())
+
+    @staticmethod
+    def _empty_table(summary: Summary) -> Table:
+        table = Table(
+            box=SIMPLE_HEAD,
+            title=summary.scenario,
+            caption=f"{summary.landmarks_true.mean:.0f} true landmarks; "
+            f"mean ± standard deviation over {len(summary.seeds)} seeds",
+        )
+        table.add_column("estimator", no_wrap=True)
+        for column in (
+            "ATE (m)",
+            "heading (°)",
+            "map RMSE (m)",
+            "matched",
+            "estimated",
+            "provisional",
+            "pose NEES",
+            "time (s)",
+        ):
+            table.add_column(column, justify="right", no_wrap=True)
         return table
 
     def to_json(self) -> str:

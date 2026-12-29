@@ -14,7 +14,17 @@ from slamkit.association import (
     NearestNeighbor,
 )
 from slamkit.core import Planar, Vector
-from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, SlamEstimator, UkfSlam
+from slamkit.estimation import (
+    Confirmation,
+    EkfSlam,
+    FastSlam,
+    GraphSlam,
+    MahalanobisMerging,
+    ManagerSequence,
+    SlamEstimator,
+    UkfSlam,
+    UnseenPruning,
+)
 from slamkit.estimation.graph import (
     LandmarkKey,
     LevenbergMarquardt,
@@ -23,11 +33,13 @@ from slamkit.estimation.graph import (
     Values,
 )
 from slamkit.estimation.particle import (
+    LateMotionProposal,
     MotionProposal,
     MultinomialResampler,
     ObservationProposal,
     PoseProposal,
     Resampler,
+    SharedDrift,
     SystematicResampler,
 )
 from slamkit.evaluation import Evaluator
@@ -113,6 +125,55 @@ def test_unknown_correspondence(
     report = Evaluator(match_radius=1.0).evaluate(result, dataset.ground_truth)
     assert report.landmarks_matched >= len(WORLD) - 1
     assert report.position_rmse < 0.5
+
+
+MANAGER = ManagerSequence(
+    MahalanobisMerging(0.99), Confirmation(3), UnseenPruning(3, confirmed_patience=5)
+)
+MANAGED: dict[str, Factory] = {
+    "ekf": lambda m, a: EkfSlam(m, a, map_manager=MANAGER),
+    "ukf": lambda m, a: UkfSlam(m, a, map_manager=MANAGER),
+    "fastslam": lambda m, a: FastSlam(
+        m,
+        a,
+        np.random.default_rng(1),
+        num_particles=15,
+        proposal=LateMotionProposal(),
+        gating=SharedDrift(),
+        map_manager=MANAGER,
+    ),
+    "fastslam2": lambda m, a: FastSlam(
+        m,
+        a,
+        np.random.default_rng(1),
+        num_particles=15,
+        proposal=ObservationProposal(),
+        gating=SharedDrift(),
+        map_manager=MANAGER,
+    ),
+    "graph": lambda m, a: GraphSlam(
+        m,
+        a,
+        optimize_every=12,
+        interim_optimizer=LevenbergMarquardt(max_iterations=1),
+        map_manager=MANAGER,
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MANAGED)
+def test_unknown_correspondence_finds_each_landmark_once(name: str) -> None:
+    """Without the measures taken here, GraphSLAM and FastSLAM 1.0 end this run with
+    about twice as many landmarks as there are."""
+    dataset = simulate(tagged=False)
+    assert dataset.ground_truth is not None
+    result = SlamRunner(
+        MANAGED[name](MOTION, NearestNeighbor()), runtime_checks=False
+    ).run(dataset)
+    report = Evaluator(match_radius=1.0).evaluate(result, dataset.ground_truth)
+    assert report.landmarks_matched >= len(WORLD) - 1
+    assert report.landmarks_estimated + report.landmarks_provisional <= len(WORLD) + 1
+    assert report.position_rmse < ATE_BOUND[name]
 
 
 @pytest.mark.parametrize("name", ["ekf", "ukf", "graph", "fastslam2"])
