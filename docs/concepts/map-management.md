@@ -65,7 +65,7 @@ Put `Confirmation` in the sequence if you use a pruner. Without it nothing is ev
 
 ## Evidence
 
-Managers decide from a landmark's `LandmarkTrack`: in how many updates it was seen, how often it was missed since, and its _rivals_. Rivals are landmarks that one sensor saw in the same batch. A sensor sees each landmark once, so rivals are different landmarks and are never merged, however close they are.
+Managers decide from a landmark's `LandmarkTrack`: in how many updates it was seen (by however many sensors), how often it was missed since, and its _rivals_. Rivals are landmarks that one sensor saw in the same batch. A sensor sees each landmark once, so rivals are different landmarks and are never merged, however close they are.
 
 A miss is only counted if a sensor that reported something had the landmark in view. "In view" has to hold for the whole uncertainty of the pose and the landmark, not only for the best estimate.
 
@@ -74,8 +74,8 @@ A miss is only counted if a sensor that reported something had the landmark in v
 | Backend   | Merging two landmarks                                                                          |
 | --------- | ---------------------------------------------------------------------------------------------- |
 | EKF, UKF  | A Kalman update with the exact measurement "their difference is zero", then one is dropped. The pose and the rest of the map are corrected too |
-| GraphSLAM | The readings of one are given to the other, and the graph is solved again, as if it had been right all along |
-| FastSLAM  | The product of the two Gaussians, in each particle by itself                                    |
+| GraphSLAM | The readings of one are given to the other, and the graph is solved again, as if it had been right all along. This happens after each merge, so that the next one is judged by the new positions |
+| FastSLAM  | The product of the two Gaussians, in each particle by itself. The particle's weight becomes what it would be if it had matched at once: high if the two agree, low if they barely do |
 
 ## Limits
 

@@ -20,19 +20,19 @@ _Estimated_ counts the landmarks an estimator reports. After the change these ar
 | Estimator    | Estimated, before | after              | Matched, before | after | ATE (m), before | after       | NEES, before | after |
 | ------------ | ----------------: | -----------------: | --------------: | ----: | --------------: | ----------: | -----------: | ----: |
 | EKF          |        17.7 ± 3.2 |  14.5 ± 1.0 (+0.8) |            11.7 |  10.7 |     1.39 ± 0.68 | 1.26 ± 0.61 |           17 |    14 |
-| UKF          |        18.8 ± 4.9 |  16.1 ± 3.4 (+0.9) |            10.7 |   9.8 |     3.26 ± 4.89 | 3.24 ± 4.90 |           28 |    28 |
+| UKF          |        18.8 ± 4.9 |  16.0 ± 3.1 (+1.0) |            10.7 |   9.7 |     3.26 ± 4.89 | 3.24 ± 4.90 |           28 |    28 |
 | FastSLAM 1.0 |        28.0 ± 7.0 |  15.9 ± 1.4 (+1.4) |             9.5 |   5.9 |     2.07 ± 0.52 | 2.39 ± 0.95 |           99 |   701 |
-| FastSLAM 2.0 |        21.0 ± 7.1 |  15.9 ± 2.1 (+1.2) |             9.3 |   7.1 |     2.03 ± 0.86 | 2.56 ± 1.33 |           35 |   348 |
-| GraphSLAM    |        25.0 ± 4.6 |  14.4 ± 0.5 (+0.8) |            11.9 |  11.2 |     1.34 ± 0.86 | 0.99 ± 0.64 |           28 |     9 |
+| FastSLAM 2.0 |        21.0 ± 7.1 |  15.9 ± 2.1 (+1.2) |             9.3 |   7.1 |     2.03 ± 0.86 | 2.55 ± 1.33 |           35 |   348 |
+| GraphSLAM    |        25.0 ± 4.6 |  14.3 ± 0.5 (+0.8) |            11.9 |  11.3 |     1.34 ± 0.86 | 0.98 ± 0.63 |           28 |     9 |
 
 **Joint compatibility**
 
 | Estimator    | Estimated, before | after              | Matched, before | after | ATE (m), before | after       | NEES, before | after |
 | ------------ | ----------------: | -----------------: | --------------: | ----: | --------------: | ----------: | -----------: | ----: |
 | EKF          |        16.1 ± 2.8 |  14.3 ± 0.5 (+0.5) |            11.8 |  11.4 |     1.33 ± 0.68 | 1.20 ± 0.59 |            9 |     7 |
-| UKF          |        16.5 ± 4.9 |  15.0 ± 2.5 (+0.5) |            11.3 |  10.7 |     2.82 ± 5.15 | 2.82 ± 5.15 |            7 |     7 |
+| UKF          |        16.5 ± 4.9 |  14.9 ± 2.2 (+0.6) |            11.3 |  10.6 |     2.82 ± 5.15 | 2.82 ± 5.15 |            7 |     7 |
 | FastSLAM 1.0 |        25.7 ± 7.1 |  15.2 ± 2.2 (+1.7) |             9.4 |   6.3 |     2.00 ± 0.82 | 2.21 ± 0.97 |          339 |   113 |
-| FastSLAM 2.0 |        20.9 ± 5.9 |  13.9 ± 0.7 (+1.3) |             8.5 |   9.6 |     2.10 ± 0.49 | 1.63 ± 0.83 |          131 |    54 |
+| FastSLAM 2.0 |        20.9 ± 5.9 |  13.8 ± 0.9 (+1.4) |             8.5 |   9.6 |     2.10 ± 0.49 | 1.63 ± 0.83 |          131 |    54 |
 | GraphSLAM    |        23.8 ± 4.0 |  14.3 ± 0.5 (+0.5) |            11.9 |  11.9 |     1.38 ± 0.99 | 0.92 ± 0.65 |           41 |     5 |
 
 The same data with **known correspondence** shows how much could be gained at best. None of the measures apply there.
@@ -42,7 +42,7 @@ The same data with **known correspondence** shows how much could be gained at be
 | EKF          | 0.99 ± 0.37 |            5 |
 | UKF          | 1.00 ± 0.36 |            5 |
 | FastSLAM 1.0 | 1.28 ± 0.75 |           98 |
-| FastSLAM 2.0 | 1.51 ± 0.66 |           65 |
+| FastSLAM 2.0 | 1.51 ± 0.65 |           65 |
 | GraphSLAM    | 0.70 ± 0.47 |            3 |
 
 The change in ATE, seed by seed (mean ± standard error; negative is better):
@@ -52,8 +52,8 @@ The change in ATE, seed by seed (mean ± standard error; negative is better):
 | EKF          |      -0.13 ± 0.12 |        -0.12 ± 0.12 |
 | UKF          |      -0.02 ± 0.01 |         0.00 ± 0.00 |
 | FastSLAM 1.0 |      +0.32 ± 0.28 |        +0.21 ± 0.20 |
-| FastSLAM 2.0 |      +0.53 ± 0.47 |        -0.47 ± 0.34 |
-| GraphSLAM    |      -0.34 ± 0.11 |        -0.46 ± 0.17 |
+| FastSLAM 2.0 |      +0.52 ± 0.47 |        -0.46 ± 0.34 |
+| GraphSLAM    |      -0.36 ± 0.12 |        -0.46 ± 0.17 |
 
 ## Three dimensions
 
@@ -63,15 +63,17 @@ A helix through 20 landmarks with a lidar that sees 8 m, nearest neighbour, 60 s
 | ------------ | ----------------: | -----------------: | --------------: | ----: | --------------: | ----------: | -----------: | ----: |
 | EKF          |        16.6 ± 1.1 |  15.8 ± 1.3 (+0.6) |            16.4 |  15.8 |     0.43 ± 0.14 | 0.43 ± 0.14 |           10 |    10 |
 | UKF          |        16.6 ± 1.1 |  15.8 ± 1.3 (+0.6) |            16.4 |  15.8 |     0.44 ± 0.15 | 0.43 ± 0.15 |           10 |    10 |
-| FastSLAM 1.0 |        42.6 ± 6.9 |  17.0 ± 1.2 (+2.6) |            12.0 |   7.8 |     1.48 ± 0.48 | 1.40 ± 0.13 |        26153 |     - |
-| FastSLAM 2.0 |        23.2 ± 4.8 |  16.0 ± 1.6 (+1.2) |            14.6 |  13.4 |     1.01 ± 0.31 | 0.75 ± 0.39 |         2804 |   779 |
-| GraphSLAM    |        32.0 ± 3.4 |  15.8 ± 1.3 (+0.6) |            16.4 |  15.8 |     0.47 ± 0.20 | 0.32 ± 0.14 |           11 |     7 |
+| FastSLAM 1.0 |        42.8 ± 6.9 |  16.8 ± 1.3 (+2.4) |            12.6 |   7.8 |     1.30 ± 0.41 | 1.45 ± 0.11 |        26153 |     - |
+| FastSLAM 2.0 |        23.6 ± 5.9 |  16.0 ± 1.6 (+1.2) |            13.0 |  13.2 |     1.02 ± 0.38 | 0.82 ± 0.51 |         2228 |   677 |
+| GraphSLAM    |        32.4 ± 3.1 |  15.8 ± 1.3 (+0.6) |            16.0 |  15.8 |     0.51 ± 0.27 | 0.33 ± 0.15 |            9 |     7 |
 
 FastSLAM 1.0 has no NEES afterwards because its particles had all collapsed onto too few poses for a covariance.
 
 ## Why FastSLAM falls short
 
 Its count is right for the wrong reason. When the loop closes, a particle has drifted from its own early map, starts new landmarks, and the old ones are then missed until they are pruned. The old ones were often the better placed, which is why fewer estimates match.
+
+Merging does not help, because it rarely happens. A particle takes its trajectory for granted, so a copy from before the loop looks certain to be elsewhere. In 28 of the 40 runs in 2D no particle merged anything, and in 8 of the others all particles merged alike, which leaves their relative weights as they were.
 
 More particles don't cure this. With 100 instead of 20, FastSLAM 2.0 without the measures creates 7.4 duplicates per particle instead of 6.6 (nearest neighbour, seeds 100 to 104). Even with known correspondence its error is well above GraphSLAM's.
 
@@ -87,4 +89,15 @@ uv run python examples/benchmark.py --seeds 0-4 --scenario association --suite 3
 uv run python examples/benchmark.py --seeds 0-4 --scenario association --suite 3d
 ```
 
-Each 2D command with unknown correspondence takes about 20 minutes on one core. `--workers` runs trials in parallel, and `--seeds 0` or `--estimator graph` runs a part. The runs shown were made one seed and one estimator at a time, which gives the same numbers. The 2D "before" numbers come from the code before the change, with one crash of FastSLAM 2.0 fixed (two sensors introducing a landmark in the same batch, seeds 0 and 3 with known correspondence). `--baseline` was checked to reproduce them for the EKF on all seeds and GraphSLAM on four.
+Each 2D command with unknown correspondence takes about 15 minutes on one core. `--workers` runs trials in parallel, and `--seeds 0` or `--estimator graph` runs a part. The runs shown were made one seed and one estimator at a time, which gives the same numbers. All numbers, "before" included, come from the current code; `--baseline` leaves the measures out. In 2D that gives the same "before" as the code from before the measures.
+
+## Corrections since the first version
+
+A review found mistakes in the code behind these tables, and they were run again. Little moved:
+
+- A particle's **weight** ignored how well two landmarks fit when it merged them. Correcting that changed no FastSLAM average in 2D by more than 0.01 m, since particles rarely merge.
+- **GraphSLAM** judged a second merge by positions from before the first. Solving after each one removed a leftover duplicate on seed 9 with nearest neighbour (error 1.65 m, now 1.48 m). The other 19 runs in 2D are the same.
+- **GraphSLAM failed on seed 2 in 3D** in the code just before the review. A landmark had ended up straight above the lidar, where a bearing is undefined. It now runs through.
+- The **gates** for three and more dimensions were approximate: 0.2% too wide at 99% and three dimensions, 3.5% at 99.99%. The 2D averages "before" stayed the same; in 3D they moved for GraphSLAM and FastSLAM 1.0.
+- A landmark that two sensors took for two in one update counted as **seen twice**. The UKF confirms one landmark fewer on seed 3 for that reason.
+- **Round-off** alone moved FastSLAM 2.0 in 3D. The Jacobian of the lidar was rewritten with the same formula, and on seed 1 the error "before" went from 0.76 m to 1.34 m. Resampling magnifies the last digit, so differences of this size over five seeds mean nothing.

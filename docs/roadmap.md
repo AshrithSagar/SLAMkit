@@ -8,7 +8,7 @@ What does not work well, what is missing, and what could come next. Nothing here
 - **The UKF diverged on one of ten seeds** of the 2D benchmark without tags, with and without map managers. Its average error there is more than twice the EKF's because of that. The cause is still open.
 - **Filters are over-confident after a wrong match.** Nothing can undo one: map managers merge and remove landmarks, but do not split them. EKF and UKF are also over-confident in 3D when the rotation noise is high. GraphSLAM is not. The NEES in the benchmark shows it.
 - **GraphSLAM needs an `interim_optimizer`** without tags if `optimize_every` is above 1. Otherwise it associates from a stale pose and creates duplicates.
-- **A landmark that lands exactly on a robot pose stops GraphSLAM with an error** ("covariance must be symmetric"). A bearing has no derivative at distance zero. We have seen it once, without an `interim_optimizer`, after wrong matches.
+- **A wrong match can pull a landmark onto the robot, or straight above its lidar.** A bearing is undefined there. GraphSLAM no longer stops with an error, but the landmark is still in the wrong place.
 - **Bearing-only filters are over-confident when the noise is high.** The median pose NEES of the EKF is 9 in 2D and 16 in 3D, where about 2.4 and 5.3 would be expected. It is linearisation error and vanishes with the noise. GraphSLAM does better, at 4 and 7. See the [results](results/bearing-only.md).
 - **A landmark straight ahead of a camera has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
 - **Bearing-only landmarks need tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped, and it never gets in.
