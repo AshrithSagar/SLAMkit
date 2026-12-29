@@ -1,103 +1,133 @@
-# SLAMkit
+<h1 align="center">SLAMkit</h1>
 
-A composable SLAM toolkit for Python.
+<p align="center">Landmark SLAM in typed Python: EKF, UKF, FastSLAM and GraphSLAM built from the same parts, in 2D and 3D.</p>
 
-SLAMkit writes down the concepts SLAM variants have in common _once_ (motion models, sensors, observations, data association), and expresses each SLAM algorithm as a different _belief representation_ plugged into those same parts. EKF-, UKF-, FastSLAM (1.0 and 2.0) and GraphSLAM in this repository share every motion model, sensor, associator and landmark initialiser unchanged, in 2D and in 3D.
+<p align="center">
+  <a href="https://github.com/AshrithSagar/SLAMkit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/AshrithSagar/SLAMkit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="pyproject.toml"><img alt="Python 3.14+" src="https://img.shields.io/badge/python-3.14+-3776AB?logo=python&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-green"></a>
+  <a href="docs/index.md"><img alt="Documentation" src="https://img.shields.io/badge/docs-Markdown-blue"></a>
+  <br>
+  <a href="src/slamkit/py.typed"><img alt="Typed (PEP 561)" src="https://img.shields.io/badge/typing-PEP_561-blue"></a>
+  <a href="https://mypy-lang.org/"><img alt="mypy: strict" src="https://img.shields.io/badge/mypy-strict-2A6DB2"></a>
+  <a href="https://docs.basedpyright.com/"><img alt="basedpyright: strict" src="https://img.shields.io/badge/basedpyright-strict-42B983"></a>
+  <a href="https://docs.astral.sh/ruff/"><img alt="Code style: Ruff" src="https://img.shields.io/badge/code_style-Ruff-D7FF64?logo=ruff"></a>
+  <a href="https://docs.astral.sh/uv/"><img alt="Managed with uv" src="https://img.shields.io/badge/managed_with-uv-DE5FE9?logo=uv"></a>
+  <a href="https://docs.pytest.org/"><img alt="Tested with pytest" src="https://img.shields.io/badge/tested_with-pytest-0A9EDC?logo=pytest&logoColor=white"></a>
+  <a href="https://www.conventionalcommits.org/"><img alt="Conventional Commits" src="https://img.shields.io/badge/commits-conventional-FE5196?logo=conventionalcommits&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/run-dark.gif">
+    <img alt="EKF-SLAM drives one lap among landmarks. Its uncertainty grows until it sees the first landmark again, then drops at once." src="docs/assets/run-light.gif">
+  </picture>
+</p>
+
+SLAM is finding out where a robot is and what is around it, both at once. Its many variants share most of their parts: how the robot moves, what a sensor measures, which landmark was seen. SLAMkit writes each part once. A variant only adds how it stores what it believes.
+
+That makes it good for learning, for trying ideas and for comparing methods fairly. It is a young research library, not a fast one, and has so far only run on simulated data.
+
+## Example
 
 ```python
+import numpy as np
+
+from slamkit.association import KnownCorrespondence
+from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, UkfSlam
+from slamkit.evaluation import Evaluator
+from slamkit.motion import OdometryMotionModel
+from slamkit.pipeline import SlamRunner
+from slamkit.sensing import PointSensor, RangeBearingModel
+from slamkit.simulation import CircularPath, LandmarkWorld, Simulator
+
+rng = np.random.default_rng(0)
 motion = OdometryMotionModel()
 lidar = PointSensor("lidar", RangeBearingModel(range_std=0.1, bearing_std=0.02))
-associator = JointCompatibility()
+path = CircularPath(radius=6.0, steps_per_loop=40)
+dataset = Simulator(LandmarkWorld.uniform(10, rng), motion, [lidar], rng).run(
+    path.odometry()
+)
+truth = dataset.ground_truth
+assert truth is not None
 
-for estimator in (
+associator = KnownCorrespondence()
+for slam in (
     EkfSlam(motion, associator),
     UkfSlam(motion, associator),
-    FastSlam(motion, associator, rng, proposal=ObservationProposal()),
-    GraphSlam(motion, associator),
+    FastSlam(motion, associator, rng, num_particles=20),
+    GraphSlam(motion, associator, optimize_every=10),
 ):
-    result = SlamRunner(estimator).run(dataset)
+    result = SlamRunner(slam, runtime_checks=False).run(dataset)
+    report = Evaluator().evaluate(result, truth)
+    print(f"{type(slam).__name__:<10} position error {report.position_rmse:.2f} m")
 ```
+
+```text
+EkfSlam    position error 0.15 m
+UkfSlam    position error 0.15 m
+FastSlam   position error 0.35 m
+GraphSlam  position error 0.18 m
+```
+
+One run ranks nothing; see [Benchmarking](docs/guides/benchmarking.md).
+
+## Install
+
+Python 3.14 or newer. SLAMkit is not on PyPI, so install it from GitHub with [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv add "slamkit @ git+https://github.com/AshrithSagar/SLAMkit.git"
+```
+
+Extras: `slamkit[viz]` for figures and films, `slamkit[sparse]` for large graphs.
+
+## What is implemented
+
+|                                                      | EKF | UKF | FastSLAM 1.0 | FastSLAM 2.0 | GraphSLAM |
+| ---------------------------------------------------- | :-: | :-: | :----------: | :----------: | :-------: |
+| 2D and 3D                                            |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Several sensors, mounted anywhere                    |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Known, nearest-neighbour and joint association       |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Cameras: bearing or direction only                   |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Merging, confirming and pruning landmarks            |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Starting from a known map                            |  ✓  |  ✓  |      ✓       |      ✓       |     ✓     |
+| Needs no Jacobians                                   |     |  ✓  |              |              |           |
+| Several hypotheses about which landmark was seen     |     |     |      ✓       |      ✓       |           |
+| Corrects past poses                                  |     |     |              |              |     ✓     |
+
+Around them: range-bearing, Cartesian and direction sensors; odometry and unicycle motion; a simulator; a multi-seed benchmark; readers for UTIAS MRCLAM and g2o files; figures and films with Matplotlib and Plotly.
 
 ## Design
 
-### Layers
+- **One concept, one abstraction.** Motion, sensing, association, initialisation and map management are strategies that you combine. Each works with every estimator.
+- **Everything is a manifold.** Poses, points and readings share two operations, ⊕ and ⊖. All estimators are written in terms of them.
+- **Frames and dimensions are types.** `SE2[WorldFrame, BodyFrame] @ SE2[BodyFrame, SensorFrame]` is an `SE2[WorldFrame, SensorFrame]`. The other order is a type error, and so is a 3D sensor on a 2D robot.
+- **Models stay small.** A motion model is two methods and a sensor model about four. Jacobians through the robot's pose and the sensor's mounting are derived for you.
 
-Each layer depends only on the layers above it in this table:
+[Architecture](docs/architecture.md) shows how the packages fit together, and the [decisions](docs/decisions/index.md) say why.
 
-| Package                                | Responsibility                                        | Key abstractions                                                                                                                     |
-| -------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `core`                                 | Typed arrays, frame and space tags, ids               | `Vec3`, `Matrix`, `WorldFrame`/`BodyFrame`/`SensorFrame`, `Planar`/`Spatial`, `LandmarkId`                                           |
-| `geometry`                             | Manifold-valued, frame-typed values                   | `Manifold`, `Pose[S, To, From]` (`SE2`, `SE3`), `Point[S, F]` (`Point2`, `Point3`), `Ray[S, F]`, `ManifoldMean`, `NumericalJacobian` |
-| `probability`                          | Gaussians in their SLAM roles                         | `Gaussian`, `Innovation`, `GaussianNoise`, `UnscentedTransform`, `ChiSquare`                                                         |
-| `sensing`                              | What a sensor measures and how                        | `Measurement`, `PointMeasurementModel[S, M]`, `InvertiblePointMeasurementModel[S, M]`, `PointSensor[S, M]`, `Observation[S]`         |
-| `motion`                               | How the robot moves                                   | `MotionModel[S, C]`, `OdometryMotionModel`, `OdometryMotionModel3`, `UnicycleMotionModel`                                            |
-| `association`                          | Which landmark was seen                               | `DataAssociator`, `AssociationContext`, `KnownCorrespondence`, `NearestNeighbor`, `JointCompatibility`                               |
-| `initialization`                       | When and where new landmarks enter the map            | `LandmarkInitializer`, `LandmarkPlacement`, `SingleShotInitializer`, `TriangulatingInitializer`, `FallbackInitializer`               |
-| `estimation`                           | **The only thing that differs between SLAM variants** | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `MapManager`, `PriorMap`, `GaussianSlam` + `Linearizer`, `FastSlam` + `PoseProposal`, `GraphSlam` |
-| `simulation`, `pipeline`, `evaluation` | Datasets, running, scoring                            | `Simulator`, `SlamRunner`, `Evaluator`, `Benchmark`                                                                                  |
+## Documentation
 
-### Composability
-
-- **Everything is a manifold.** Poses, landmarks _and measurements_ implement `⊕`/`⊖`. EKF corrections, Gauss-Newton steps, particle noise, innovations and numerical Jacobians are written once against those two operators. Bearing wrap-around lives in the measurement types and nowhere else.
-- **Frames are types.** `SE2[WorldFrame, BodyFrame] @ SE2[BodyFrame, SensorFrame]` is an `SE2[WorldFrame, SensorFrame]`. Composing in the wrong order, or transforming a sensor-frame point with a body-to-world transform, is a type error rather than a silent bug.
-- **2D and 3D are one tag.** Generic code is written against `Pose[S, To, From]` and `Point[S, F]`, with `S` either `Planar` or `Spatial`. Giving a 3D sensor to a 2D estimator is a type error too. See [decision 3](docs/decisions/0003-one-space-tag-for-2d-and-3d.md).
-- **Motion models are body-frame increments.** A model supplies `Δ(u)` and `Q(u)` and nothing else. Prediction, the EKF Jacobian `Ad(Δ⁻¹)`, particle sampling and graph between-factors are all derived from them in `MotionModel`.
-- **Sensors split model from mounting.** A `PointMeasurementModel` only maps a sensor-frame point to a reading (and, if it is an `InvertiblePointMeasurementModel`, back). `PointSensor` does the world→body→sensor bookkeeping and chains the Jacobians through any extrinsic, so a new sensor is a few small methods.
-- **Observations hide their measurement type.** `Observation` exposes `residual`, `linearize`, `initialize_landmark` (the inverse model, or `None` for a bearing) and `ray`. That lets an estimator consume a lidar, a stereo rig and a bearing-only camera in one batch without `Any`.
-- **Association is backend-agnostic.** Associators see only an `AssociationContext`: two primitives (`linearize` a pairing, and the joint `covariance` of the pose and some landmarks) from which single _and joint_ innovations are derived once. EKF answers them from its joint covariance, a FastSLAM particle from its per-landmark EKFs, and GraphSLAM from its marginals, so JCBB works with every backend.
-- **`MapHypothesis` captures single versus multi-hypothesis SLAM.** The associate-then-apply loop, and buffering sightings of landmarks that cannot be initialised yet, are written once. EKF and GraphSLAM each _are_ one hypothesis, and in FastSLAM each particle is one.
-- **What stays in the map is a strategy too.** A `MapManager` merges duplicates, confirms landmarks that were seen often enough and removes those that are missed in plain view. It works on any `MapHypothesis`, and each backend merges in its own exact way: a Kalman update, re-keyed factors, or a product of Gaussians. See [decision 6](docs/decisions/0006-map-managers-judge-a-hypothesis.md).
-- **Any estimator can start from a known map.** Pass a `PriorMap` of surveyed landmarks as `prior_map`.
-- **Landmark initialisation is its own strategy.** Range-bearing readings initialise immediately; bearing-only readings wait for parallax and are triangulated. The initialiser says how the landmark depends on the pose of each sighting, and each backend makes of that what it needs. The typed `anchor` of `MapHypothesis[S, A]` names these poses: GraphSLAM adds a factor for _every_ buffered sighting, and the Kalman filters keep a clone of the pose until the landmark is placed. See [decision 8](docs/decisions/0008-clone-the-poses-pending-landmarks-were-seen-from.md).
-- **Variants differ in one decision each.** EKF vs UKF is the `Linearizer` (analytic Jacobians vs unscented statistical regression, fed to the same Kalman equations). FastSLAM 1.0 vs 2.0 is the `PoseProposal` (motion model vs observation-conditioned).
-
-### Typing details
-
-- Shapes are checked statically _and_ at runtime through [typingkit](https://github.com/AshrithSagar/typingkit): `Vec3(expr)` narrows the type and validates the shape. Pass `SlamRunner(..., runtime_checks=False)` to switch runtime validation off once a model is trusted, which matters most for particle filters.
-- `Manifold[T]` is F-bounded rather than `Self`-typed, so that `ominus` can require exactly the same type, frames included.
-- Pyright strict and mypy `--strict` pass with no `type: ignore` in `src/`.
-
-<details>
-<summary><strong>Extending</strong></summary>
-
-| To add…                   | Implement                                                                                                                                                                                 | Everything else works unchanged                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| a point sensor            | `PointMeasurementModel[S, M]` (`project`, `project_jacobian`, `direction`), or `InvertiblePointMeasurementModel[S, M]` (plus `unproject`, `unproject_jacobian`), and a `Measurement` type | every estimator, association, initialisation, simulation         |
-| a motion model            | `MotionModel[S, C]`: `increment`, `increment_covariance`                                                                                                                                  | every estimator, simulation                                      |
-| an associator             | `DataAssociator.associate` against an `AssociationContext`                                                                                                                                | every estimator                                                  |
-| a map manager             | `MapManager.manage` on a `MapHypothesis`                                                                                                                                                  | every estimator                                                  |
-| a landmark initialiser    | `LandmarkInitializer.initialize` over a landmark's sightings                                                                                                                              | every estimator                                                  |
-| a Gaussian-filter variant | `Linearizer` (e.g. iterated EKF, cubature)                                                                                                                                                | `GaussianSlam`, everything around it                             |
-| a particle-filter variant | `PoseProposal`, `Resampler`                                                                                                                                                               | `FastSlam`, everything around it                                 |
-| a backend (iSAM, …)       | `SlamEstimator[S, C]`, usually plus `MapHypothesis[S, A]`                                                                                                                                 | sensors, motion, association, initialisation, runner, evaluation |
-| a factor type             | `Factor.evaluate` (raw residual and Jacobians)                                                                                                                                            | whitening, optimisers, GraphSLAM                                 |
-
-Sensors and motion models also mix in `InPlane` or `InSpace`, which says where they live.
-
-Check new Jacobians with `NumericalJacobian`; the tests do this for every analytic Jacobian in the library.
-
-</details>
-
-## Usage
-
-```sh
-uv sync --all-groups
-uv run python examples/compare_estimators.py      # 2D: 5 estimators × known / NN / JCBB / bearing-only
-uv run python examples/compare_estimators_3d.py   # 3D: 5 estimators × lidar / NN / direction-only camera
-uv run python examples/benchmark.py --seeds 0-9   # mean and spread over seeds; see --help
-```
-
-One seed says little about which estimator is better. Results for ten: [data association](docs/results/data-association.md), [bearing-only](docs/results/bearing-only.md).
+| To…                                    | Read                                                                                                                                                                              |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| run something                          | [Getting started](docs/getting-started.md)                                                                                                                                        |
+| understand the ideas, with code        | [What SLAM is](docs/concepts/slam.md), and the [other concepts](docs/index.md#concepts)                                                                                            |
+| add a sensor, model or estimator       | [Extending](docs/guides/extending.md)                                                                                                                                             |
+| compare, draw or load data             | [Benchmarking](docs/guides/benchmarking.md), [Visualization](docs/guides/visualization.md), [Datasets](docs/guides/datasets.md)                                                    |
+| see how well it works                  | [Results](docs/results/index.md)                                                                                                                                                  |
+| use it with a coding agent             | [SKILL.md](skills/slamkit/SKILL.md) for using the library, [AGENTS.md](AGENTS.md) for changing it                                                                                 |
 
 ## Known limitations
 
-- **Bearing-only filters are still over-confident when noise is high.** The median pose NEES of the EKF is 9 in 2D and 16 in 3D, where about 2.4 and 5.3 would be expected. This is linearisation error, which vanishes with the noise. GraphSLAM linearises again and again, and stays consistent. See the [results](docs/results/bearing-only.md).
-- **A landmark straight ahead has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
-- **FastSLAM closes loops poorly without known correspondence.** The number of landmarks comes out right, but only because old landmarks are pruned once their duplicates have replaced them. The trajectory is no better than with the duplicates. See the [results](docs/results/data-association.md).
-- **Filters stay over-confident after a wrong match.** No map manager can undo one. The benchmark reports the pose NEES, which shows it. EKF and UKF are also over-confident in 3D when rotation noise is high; GraphSLAM is not.
-- **GraphSLAM with unknown correspondence needs an `interim_optimizer`** if `optimize_every` is above 1. Otherwise it associates against a stale pose and creates duplicates.
-- **Delayed initialisation needs landmark tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped.
+- **FastSLAM is weak without known landmark identities.** The number of landmarks comes out right, but the trajectory does not improve, and FastSLAM 1.0 puts fewer true landmarks in the right place than without the clean-up.
+- **The UKF diverged** on one of ten benchmark seeds without known identities.
+- **Filters are often too sure of themselves:** after a wrong match, which no estimator here can undo, and with a bearing-only camera when the noise is high.
+- **No real data yet.** The dataset readers are tested on small hand-made files only.
+- **Pure Python, and point landmarks only.**
+
+The numbers are in the [results](docs/results/index.md), the full list and what may come next in the [roadmap](docs/roadmap.md).
 
 ## License
 
-This project falls under the [MIT License](LICENSE).
+[MIT](LICENSE)
