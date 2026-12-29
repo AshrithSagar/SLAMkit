@@ -12,13 +12,12 @@ from dataclasses import dataclass
 from slamkit.association.base import (
     Association,
     AssociationContext,
-    DataAssociator,
     Matched,
-    NewLandmark,
     Pairing,
     Unassociated,
 )
-from slamkit.core.ids import LandmarkId, LandmarkIdAllocator
+from slamkit.association.gating import GatingAssociator
+from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
 from slamkit.probability.chi_square import ChiSquare
 from slamkit.sensing.observation import Observation
@@ -115,7 +114,7 @@ class _BranchAndBound[S: Space]:
         return sum(lid is not None for lid in hypothesis)
 
 
-class JointCompatibility(DataAssociator):
+class JointCompatibility(GatingAssociator):
     """Associates a whole batch at once, keeping the largest set of pairings that
     is *jointly* consistent with the estimator's uncertainty.
 
@@ -125,22 +124,9 @@ class JointCompatibility(DataAssociator):
     their correlated innovations, and so rejects such shifted interpretations.
     Search is exponential in the worst case but heavily pruned in practice.
 
-    Unpaired observations whose nearest landmark is beyond the
-    ``new_landmark_confidence`` χ² gate start new landmarks; the rest are
-    discarded as ambiguous. Observation tags are ignored.
+    The ``confidence`` gate applies to single pairs and to every joint
+    hypothesis alike. Observation tags are ignored.
     """
-
-    def __init__(
-        self,
-        confidence: float = 0.99,
-        new_landmark_confidence: float = 0.9999,
-        allocator: LandmarkIdAllocator | None = None,
-    ) -> None:
-        if not 0.0 < confidence <= new_landmark_confidence < 1.0:
-            raise ValueError("require 0 < confidence <= new_landmark_confidence < 1")
-        self._confidence = confidence
-        self._new_landmark_confidence = new_landmark_confidence
-        self._allocator = allocator if allocator is not None else LandmarkIdAllocator()
 
     def associate[S: Space](
         self, observations: Sequence[Observation[S]], context: AssociationContext[S]
@@ -154,7 +140,7 @@ class JointCompatibility(DataAssociator):
                 innovation = context.innovation(observation, landmark_id)
                 distance = innovation.mahalanobis_squared()
                 closest = min(closest, distance)
-                if distance <= ChiSquare.quantile(self._confidence, innovation.dim):
+                if distance <= self._gate(innovation.dim):
                     individual.append(_Candidate(distance, landmark_id))
             candidates.append(sorted(individual))
             nearest.append(closest)
@@ -169,15 +155,12 @@ class JointCompatibility(DataAssociator):
         ):
             if paired is not None:
                 associations.append(Matched(paired))
-            elif closest > self._new_landmark_threshold(observation):
-                associations.append(NewLandmark(self._allocator.allocate()))
+            elif closest > self._new_landmark_gate(
+                observation.noise_covariance.shape[0]
+            ):
+                associations.append(self._new_landmark(context))
             else:
                 associations.append(
                     Unassociated(f"jointly incompatible (nearest d²={closest:.2f})")
                 )
         return associations
-
-    def _new_landmark_threshold[S: Space](self, observation: Observation[S]) -> float:
-        return ChiSquare.quantile(
-            self._new_landmark_confidence, observation.noise_covariance.shape[0]
-        )

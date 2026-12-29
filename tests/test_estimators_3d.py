@@ -111,8 +111,7 @@ def test_known_correspondence(name: str) -> None:
 
 @pytest.mark.parametrize(
     "associator",
-    # The nearest-neighbour thresholds are the χ² quantiles for three dimensions.
-    [NearestNeighbor(gate=11.34, new_landmark=21.11), JointCompatibility()],
+    [NearestNeighbor(), JointCompatibility()],
     ids=["nearest-neighbour", "joint-compatibility"],
 )
 def test_unknown_correspondence(associator: DataAssociator) -> None:

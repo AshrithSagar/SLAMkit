@@ -14,6 +14,7 @@ from slamkit.association.base import (
     Pairing,
     Unassociated,
 )
+from slamkit.association.gating import GatingAssociator
 from slamkit.association.joint_compatibility import JointCompatibility
 from slamkit.association.known import KnownCorrespondence
 from slamkit.association.nearest_neighbor import NearestNeighbor
@@ -22,6 +23,7 @@ __all__ = [
     "Association",
     "AssociationContext",
     "DataAssociator",
+    "GatingAssociator",
     "JointCompatibility",
     "KnownCorrespondence",
     "Matched",

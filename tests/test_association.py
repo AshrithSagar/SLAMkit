@@ -1,3 +1,4 @@
+import math
 from collections.abc import Collection, Sequence
 
 import numpy as np
@@ -5,6 +6,7 @@ import pytest
 
 from slamkit.association import (
     AssociationContext,
+    DataAssociator,
     JointCompatibility,
     KnownCorrespondence,
     Matched,
@@ -25,6 +27,8 @@ from slamkit.core import (
 from slamkit.geometry import SE2, Point2
 from slamkit.probability import ChiSquare, Covariance
 from slamkit.sensing import (
+    Bearing,
+    BearingModel,
     CartesianModel,
     MeasurementLinearization,
     Observation,
@@ -97,7 +101,7 @@ class TestKnownCorrespondence:
 class TestNearestNeighbor:
     def test_matches_new_and_ambiguous(self) -> None:
         associator = NearestNeighbor(
-            gate=9.21, new_landmark=100.0, allocator=LandmarkIdAllocator(10)
+            new_landmark_confidence=1.0 - 1e-9, allocator=LandmarkIdAllocator(10)
         )
         result = associator.associate(
             [
@@ -113,7 +117,7 @@ class TestNearestNeighbor:
         assert result[2] == NewLandmark(LandmarkId(10))
         assert isinstance(
             result[3], Unassociated
-        )  # d² = 36: beyond the gate, below new_landmark
+        )  # d² = 36: beyond the gate, but below the 41 that means a new landmark
 
     def test_each_landmark_matched_at_most_once(self) -> None:
         result = NearestNeighbor().associate(
@@ -121,9 +125,30 @@ class TestNearestNeighbor:
         )
         assert result.count(Matched(LandmarkId(0))) == 1
 
+    @pytest.mark.parametrize("associator", [NearestNeighbor(), JointCompatibility()])
+    def test_gate_follows_the_dimension_of_the_reading(
+        self, associator: DataAssociator
+    ) -> None:
+        """d² = 8 is inside the 99% gate of a 2D reading (9.21), outside that of a
+        bearing (6.63)."""
+        off = math.sqrt(8.0) * 0.1
+        position = observe(5.0 + off, 0.0)
+        compass = PointSensor("compass", BearingModel(0.1))
+        bearing = PointObservation(compass, Bearing(off))
+        far = FixedMap({LandmarkId(1): Point2[WorldFrame](5.0, 0.0)})
+        assert associator.associate([position], far) == [Matched(LandmarkId(1))]
+        assert isinstance(associator.associate([bearing], far)[0], Unassociated)
+
+    @pytest.mark.parametrize("associator", [NearestNeighbor(), JointCompatibility()])
+    def test_never_reissues_an_id_from_the_map(
+        self, associator: DataAssociator
+    ) -> None:
+        result = associator.associate([observe(20.0, 20.0)], MAP)
+        assert result == [NewLandmark(LandmarkId(2))]
+
     def test_rejects_inconsistent_thresholds(self) -> None:
         with pytest.raises(ValueError):
-            NearestNeighbor(gate=10.0, new_landmark=5.0)
+            NearestNeighbor(confidence=0.999, new_landmark_confidence=0.99)
 
 
 class TestJointInnovation:
