@@ -452,6 +452,16 @@ def test_forgetting_a_landmark_in_the_graph_takes_its_readings_along() -> None:
     assert slam.optimize().converged
 
 
+def test_a_solution_does_not_follow_the_graph() -> None:
+    slam = GraphSlam(PLANE.motion_model, KnownCorrespondence())
+    PLANE.drive(slam)
+    result = slam.optimize()
+    keys = set(result.values)
+    slam.predict(PLANE.control)
+    slam.remove(A)
+    assert set(result.values) == keys
+
+
 def test_graph_prior_factor_can_be_rekeyed() -> None:
     prior = surveyed(PLANE, 0.1, A)
     slam = GraphSlam(PLANE.motion_model, KnownCorrespondence(), prior_map=prior)

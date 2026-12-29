@@ -281,7 +281,8 @@ class GraphSlam[S: Space, C: Control](
 
     def _solve(self, optimizer: Optimizer) -> OptimizationResult[S]:
         result = optimizer.optimize(self._graph, self._values)
-        self._values = result.values
+        # The result is the caller's to keep, but these values change with the graph.
+        self._values = result.values.copy()
         self._marginals = None
         return result
 
