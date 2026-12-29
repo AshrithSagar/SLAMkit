@@ -1,0 +1,167 @@
+"""
+UTIAS MRCLAM
+============
+The UTIAS multi-robot cooperative localisation and mapping dataset (Leung et al.,
+IJRR 2011): wheeled robots in the plane, each logging its velocity commands and
+the range and bearing to barcoded cylinders, with motion-capture ground truth.
+
+One loader reads one robot of one of the recordings. Its directory holds:
+
+============================ ==================================
+``Barcodes.dat``             subject, barcode
+``Landmark_Groundtruth.dat`` subject, x, y, σx, σy
+``Robot{n}_Odometry.dat``    time, v, ω
+``Robot{n}_Measurement.dat`` time, barcode, range, bearing
+``Robot{n}_Groundtruth.dat`` time, x, y, θ
+============================ ==================================
+
+Subjects 1-5 are the robots and 6-20 the landmarks. Only sightings of landmarks
+are kept: other robots move, so they cannot be part of the map, and a barcode
+that names no subject is a misread.
+"""
+# src/slamkit/datasets/mrclam.py
+
+import math
+from collections.abc import Mapping
+from pathlib import Path
+from typing import ClassVar
+
+import numpy as np
+import numpy.typing as npt
+
+from slamkit.core.frames import BodyFrame, WorldFrame
+from slamkit.core.ids import LandmarkId
+from slamkit.core.spaces import Planar
+from slamkit.datasets.loader import DatasetLoader
+from slamkit.datasets.records import RecordFile
+from slamkit.datasets.signals import HeldSignal, TimedPoses
+from slamkit.geometry.point import Point2
+from slamkit.geometry.se2 import SE2
+from slamkit.motion.controls import VelocityCommand
+from slamkit.pipeline.dataset import Dataset, GroundTruth, SlamStep
+from slamkit.sensing.measurement import RangeBearing
+from slamkit.sensing.models import RangeBearingModel
+from slamkit.sensing.sensor import PointObservation, PointSensor
+
+__all__ = [
+    "MrclamLoader",
+]
+
+
+class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
+    """One robot's log, resampled to steps of ``time_step`` seconds.
+
+    A step's control is the average command over its interval, and its
+    observations are the sightings logged closest to its end. Ground truth is
+    interpolated to the step times, and the first pose of it starts the run.
+
+    The dataset does not state the sensor's noise: ``range_std`` (metres) and
+    ``bearing_std`` (radians) are starting points to tune. The camera is taken to
+    sit at the robot's origin, facing forward.
+
+    Without ``tag_observations`` the landmark identities are withheld, and the
+    estimator has to associate. ``duration`` (seconds) cuts the run short.
+    """
+
+    LANDMARK_SUBJECTS: ClassVar[range] = range(6, 21)
+
+    def __init__(
+        self,
+        directory: Path,
+        robot: int = 1,
+        time_step: float = 0.1,
+        range_std: float = 0.15,
+        bearing_std: float = 0.05,
+        tag_observations: bool = True,
+        duration: float | None = None,
+    ) -> None:
+        if not time_step > 0.0:
+            raise ValueError("time_step must be positive")
+        if duration is not None and not duration >= time_step:
+            raise ValueError("duration must cover at least one step")
+        self._directory = directory
+        self._robot = robot
+        self._time_step = time_step
+        self._tag_observations = tag_observations
+        self._duration = duration
+        self._sensor = PointSensor(
+            "camera", RangeBearingModel(range_std=range_std, bearing_std=bearing_std)
+        )
+
+    @property
+    def sensor(self) -> PointSensor[Planar, RangeBearing]:
+        return self._sensor
+
+    def load(self) -> Dataset[Planar, VelocityCommand]:
+        odometry = self._robot_table("Odometry", 3)
+        truth = self._robot_table("Groundtruth", 4)
+        # Times are Unix seconds: measure from the start to keep their precision.
+        origin = float(odometry[0, 0])
+        commands = HeldSignal(odometry[:, 0] - origin, odometry[:, 1:])
+        poses = TimedPoses[Planar](
+            truth[:, 0] - origin,
+            tuple(
+                SE2[WorldFrame, BodyFrame](float(x), float(y), float(theta))
+                for x, y, theta in truth[:, 1:]
+            ),
+        )
+
+        start = max(0.0, float(truth[0, 0]) - origin)
+        end = min(float(odometry[-1, 0]), float(truth[-1, 0])) - origin
+        if self._duration is not None:
+            end = min(end, start + self._duration)
+        count = math.floor((end - start) / self._time_step + 1e-6)
+        if count < 1:
+            raise ValueError(
+                "odometry and ground truth overlap by less than one time step"
+            )
+        times = [start + k * self._time_step for k in range(count + 1)]
+
+        sightings = self._sightings(origin + start, count)
+        steps: list[SlamStep[Planar, VelocityCommand]] = []
+        for k in range(count):
+            linear, angular = commands.mean(times[k], times[k + 1])
+            control = VelocityCommand(float(linear), float(angular), self._time_step)
+            steps.append(SlamStep(control, tuple(sightings.get(k, ()))))
+
+        trajectory = tuple(poses.at(time) for time in times)
+        ground_truth = GroundTruth[Planar](trajectory, self._landmarks())
+        return Dataset(trajectory[0], tuple(steps), ground_truth)
+
+    def _sightings(
+        self, start: float, count: int
+    ) -> Mapping[int, list[PointObservation[Planar, RangeBearing]]]:
+        """Landmark sightings, keyed by the index of the step they belong to."""
+        subjects = {
+            int(barcode): int(subject)
+            for subject, barcode in RecordFile(self._directory / "Barcodes.dat").table(
+                2
+            )
+        }
+        by_step: dict[int, list[PointObservation[Planar, RangeBearing]]] = {}
+        for time, barcode, distance, bearing in self._robot_table("Measurement", 4):
+            subject = subjects.get(int(barcode))
+            if subject is None or subject not in self.LANDMARK_SUBJECTS:
+                continue
+            step = round((float(time) - start) / self._time_step) - 1
+            if 0 <= step < count:
+                tag = LandmarkId(subject) if self._tag_observations else None
+                measurement = RangeBearing(float(distance), float(bearing))
+                by_step.setdefault(step, []).append(
+                    PointObservation(self._sensor, measurement, tag)
+                )
+        return by_step
+
+    def _landmarks(self) -> Mapping[LandmarkId, Point2[WorldFrame]]:
+        table = RecordFile(self._directory / "Landmark_Groundtruth.dat").table(5)
+        return {
+            LandmarkId(int(subject)): Point2[WorldFrame](float(x), float(y))
+            for subject, x, y, _, _ in table
+        }
+
+    def _robot_table(self, kind: str, columns: int) -> npt.NDArray[np.float64]:
+        path = self._directory / f"Robot{self._robot}_{kind}.dat"
+        table = RecordFile(path).table(columns)
+        if len(table) == 0:
+            raise ValueError(f"{path}: no records")
+        return table
