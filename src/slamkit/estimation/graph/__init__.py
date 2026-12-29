@@ -4,6 +4,11 @@ Graph-based SLAM
 """
 # src/slamkit/estimation/graph/__init__.py
 
+from slamkit.estimation.graph.damping import (
+    Damping,
+    ScaledDamping,
+    UniformDamping,
+)
 from slamkit.estimation.graph.factors import (
     BetweenFactor,
     Factor,
@@ -34,6 +39,7 @@ from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 
 __all__ = [
     "BetweenFactor",
+    "Damping",
     "DenseSolver",
     "Factor",
     "FactorGraph",
@@ -56,6 +62,8 @@ __all__ = [
     "PoseInitializer",
     "PoseKey",
     "PosePriorFactor",
+    "ScaledDamping",
     "SpanningTree",
+    "UniformDamping",
     "Values",
 ]

@@ -44,6 +44,10 @@ class SparseNormalEquations(LinearSystem):
 
     _factorization: SuperLU | None
 
+    @property
+    def diagonal(self) -> Vector:
+        return Vector(self._hessian.diagonal())
+
     def marginal_covariance(self, *keys: Key) -> Matrix:
         indices = self.ordering.indices(*keys)
         unit = np.zeros((self.ordering.dim, len(indices)))
@@ -68,8 +72,8 @@ class SparseNormalEquations(LinearSystem):
         self._hessian = coo_array((values, (rows, columns)), shape=(dim, dim)).tocsc()
         self._factorization = None
 
-    def _solve(self, damping: float) -> Vector:
-        damped = self._hessian + damping * diags_array(self._hessian.diagonal())
+    def _solve(self, damping: Vector) -> Vector:
+        damped = self._hessian + diags_array(damping)
         return Vector(self._factorize(damped.tocsc()).solve(-self.gradient))
 
     @staticmethod

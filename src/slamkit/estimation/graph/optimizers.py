@@ -9,7 +9,9 @@ Which ``LinearSolver`` does the solving is the caller's choice.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from slamkit.core.arrays import Vector
 from slamkit.core.spaces import Space
+from slamkit.estimation.graph.damping import Damping, UniformDamping
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.linear import DenseSolver, LinearSolver
 from slamkit.estimation.graph.values import Values
@@ -102,7 +104,10 @@ class GaussNewton(Optimizer):
 
 class LevenbergMarquardt(Optimizer):
     """Damped Gauss-Newton: only accepts error-decreasing steps, increasing the
-    damping ``λ`` after a rejection and relaxing it after an acceptance."""
+    damping ``λ`` after a rejection and relaxing it after an acceptance.
+
+    ``damping`` says how ``λ`` is spread over the variables.
+    """
 
     def __init__(
         self,
@@ -113,25 +118,28 @@ class LevenbergMarquardt(Optimizer):
         damping_factor: float = 10.0,
         max_damping: float = 1e10,
         solver: LinearSolver | None = None,
+        damping: Damping | None = None,
     ) -> None:
         super().__init__(max_iterations, relative_tolerance, absolute_tolerance, solver)
         self._initial_damping = initial_damping
         self._damping_factor = damping_factor
         self._max_damping = max_damping
-        self._damping = initial_damping
+        self._damping = damping if damping is not None else UniformDamping()
+        self._strength = initial_damping
 
     def _reset(self) -> None:
-        self._damping = self._initial_damping
+        self._strength = self._initial_damping
 
     def _iterate[S: Space](
         self, graph: FactorGraph[S], values: Values[S], error: float
     ) -> _Step[S] | None:
         system = self.solver.linearize(graph, values)
-        while self._damping <= self._max_damping:
-            candidate = values.retract(system.solve(self._damping))
+        weights = self._damping.weights(system.diagonal)
+        while self._strength <= self._max_damping:
+            candidate = values.retract(system.solve(Vector(self._strength * weights)))
             candidate_error = graph.error(candidate)
             if candidate_error < error:
-                self._damping /= self._damping_factor
+                self._strength /= self._damping_factor
                 return _Step(candidate, candidate_error)
-            self._damping *= self._damping_factor
+            self._strength *= self._damping_factor
         return None

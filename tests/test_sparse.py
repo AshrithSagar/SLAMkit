@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from slamkit.core import BodyFrame, Planar, WorldFrame
+from slamkit.core import BodyFrame, Planar, Vector, WorldFrame
 from slamkit.estimation.graph import (
     BetweenFactor,
     DenseSolver,
@@ -44,7 +44,8 @@ class TestSparseNormalEquations:
         dense = NormalEquations(graph, values)
         sparse = SparseNormalEquations(graph, values)
         assert np.allclose(sparse.gradient, dense.gradient)
-        for damping in (0.0, 0.5):
+        assert np.allclose(sparse.diagonal, dense.diagonal)
+        for damping in (None, Vector(np.linspace(0.0, 5.0, 3 * POSES))):
             expected, actual = dense.solve(damping), sparse.solve(damping)
             for key in values:
                 assert np.allclose(actual[key], expected[key])

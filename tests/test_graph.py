@@ -27,9 +27,12 @@ from slamkit.estimation.graph import (
     Ordering,
     PoseKey,
     PosePriorFactor,
+    ScaledDamping,
     SpanningTree,
+    UniformDamping,
     Values,
 )
+from slamkit.estimation.graph.sparse import SparseSolver
 from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
 from slamkit.probability import Covariance, GaussianNoise
 from slamkit.sensing import (
@@ -112,8 +115,12 @@ class TestOrdering:
 
 @pytest.mark.parametrize(
     "optimizer",
-    [GaussNewton(), LevenbergMarquardt()],
-    ids=["GN", "LM"],
+    [
+        GaussNewton(),
+        LevenbergMarquardt(),
+        LevenbergMarquardt(damping=ScaledDamping()),
+    ],
+    ids=["GN", "LM", "LM scaled"],
 )
 class TestOptimizers:
     def test_recovers_consistent_configuration(self, optimizer: Optimizer) -> None:
@@ -137,6 +144,46 @@ class TestOptimizers:
         assert result.final_error < 1e-10
         assert np.allclose(result.values[X1].to_vector(), truth.to_vector(), atol=1e-5)
         assert np.allclose(result.values[L0].to_vector(), landmark.to_vector())
+
+
+class TestDamping:
+    DIAGONAL = Vector([1.0, 100.0])
+
+    def test_weights(self) -> None:
+        assert np.array_equal(UniformDamping().weights(self.DIAGONAL), [1.0, 1.0])
+        assert np.array_equal(ScaledDamping().weights(self.DIAGONAL), self.DIAGONAL)
+
+    def test_uniform_damping_lets_a_long_chain_swing_round(self) -> None:
+        """A ring of 200 poses whose odometry turns a little too much, so that its
+        ends are apart until the closure pulls them together."""
+        count = 200
+        turn = 2.0 * math.pi / count
+        noise = GaussianNoise.from_standard_deviations(0.01, 0.01, 0.01)
+        step = SE2[BodyFrame, BodyFrame](1.0, 0.0, turn + 0.005)
+        edges = [
+            BetweenFactor[Planar](PoseKey(i), PoseKey(i + 1), step, noise)
+            for i in range(count - 1)
+        ]
+        origin = SE2[WorldFrame, BodyFrame]()
+        start = SpanningTree().initialize(edges, PoseKey(0), origin)
+        closure = BetweenFactor[Planar](
+            PoseKey(count - 1),
+            PoseKey(0),
+            SE2[BodyFrame, BodyFrame](1.0, 0.0, turn),
+            noise,
+        )
+        graph = FactorGraph[Planar](
+            [PosePriorFactor(PoseKey(0), origin, noise), *edges, closure]
+        )
+        uniform, scaled = (
+            LevenbergMarquardt(damping=damping, solver=SparseSolver()).optimize(
+                graph, start
+            )
+            for damping in (UniformDamping(), ScaledDamping())
+        )
+        assert uniform.converged
+        assert uniform.final_error <= scaled.final_error * (1.0 + 1e-6)
+        assert uniform.iterations < scaled.iterations
 
 
 class TestSpanningTree:

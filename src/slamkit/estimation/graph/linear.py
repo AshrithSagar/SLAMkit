@@ -111,9 +111,11 @@ class LinearSystem(ABC):
     def gradient(self) -> Vector:
         return self._gradient
 
-    def solve(self, damping: float = 0.0) -> Mapping[Key, Vector]:
-        """Solve ``(H + λ·diag(H)) δ = -g``; ``λ = 0`` is the Gauss-Newton step."""
-        return self._ordering.split(self._solve(damping))
+    def solve(self, damping: Vector | None = None) -> Mapping[Key, Vector]:
+        """Solve ``(H + diag(damping)) δ = -g``; without damping it is the
+        Gauss-Newton step."""
+        added = damping if damping is not None else Vector(np.zeros(self._ordering.dim))
+        return self._ordering.split(self._solve(added))
 
     def covariance(self) -> Matrix:
         """``H⁻¹``: the Laplace approximation of the joint posterior covariance.
@@ -122,6 +124,11 @@ class LinearSystem(ABC):
         ``marginal_covariance`` of the variables you need instead.
         """
         return self.marginal_covariance(*self._ordering.keys)
+
+    @property
+    @abstractmethod
+    def diagonal(self) -> Vector:
+        """The diagonal of ``H``."""
 
     @abstractmethod
     def marginal_covariance(self, *keys: Key) -> Matrix:
@@ -132,7 +139,7 @@ class LinearSystem(ABC):
         """Build ``H`` by summing ``blocks``."""
 
     @abstractmethod
-    def _solve(self, damping: float) -> Vector:
+    def _solve(self, damping: Vector) -> Vector:
         """The full-length solution of the damped system."""
 
 
@@ -142,6 +149,10 @@ class NormalEquations(LinearSystem):
     @property
     def hessian(self) -> Matrix:
         return self._hessian
+
+    @property
+    def diagonal(self) -> Vector:
+        return Vector(np.diag(self._hessian))
 
     def covariance(self) -> Matrix:
         return Covariance.symmetrize(Matrix(np.linalg.inv(self._hessian)))
@@ -156,8 +167,8 @@ class NormalEquations(LinearSystem):
             hessian[block.rows, block.columns] += block.values
         self._hessian = Matrix(hessian)
 
-    def _solve(self, damping: float) -> Vector:
-        system = self._hessian + damping * np.diag(np.diag(self._hessian))
+    def _solve(self, damping: Vector) -> Vector:
+        system = self._hessian + np.diag(damping)
         return Vector(np.linalg.solve(system, -self.gradient))
 
 
