@@ -24,6 +24,7 @@ from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.spaces import Space
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.values import Key, Values
+from slamkit.probability.covariance import Covariance
 
 __all__ = [
     "DenseSolver",
@@ -143,7 +144,7 @@ class NormalEquations(LinearSystem):
         return self._hessian
 
     def covariance(self) -> Matrix:
-        return Matrix(np.linalg.inv(self._hessian))
+        return Covariance.symmetrize(Matrix(np.linalg.inv(self._hessian)))
 
     def marginal_covariance(self, *keys: Key) -> Matrix:
         indices = self.ordering.indices(*keys)

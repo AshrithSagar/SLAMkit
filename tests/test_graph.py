@@ -86,6 +86,22 @@ class TestFactors:
         return Matrix(np.column_stack(columns))
 
 
+def test_dense_covariance_is_symmetric_however_precise_the_sensor() -> None:
+    """Inverting leaves an asymmetry that grows with the spread of the precisions,
+    and a covariance has to pass for one."""
+    sharp = PointSensor("rb", RangeBearingModel(0.1, 1e-7))
+    graph = FactorGraph(
+        [
+            *FACTORS[:2],
+            LandmarkObservationFactor(
+                X1, L0, PointObservation(sharp, RangeBearing(2.0, 0.1))
+            ),
+        ]
+    )
+    covariance = NormalEquations(graph, make_values()).covariance()
+    assert np.array_equal(covariance, covariance.T)
+
+
 class TestOrdering:
     def test_blocks_are_contiguous(self) -> None:
         ordering = Ordering.of(make_values())
