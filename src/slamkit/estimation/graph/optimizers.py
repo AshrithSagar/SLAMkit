@@ -2,6 +2,7 @@
 Optimisers
 ==========
 Nonlinear least squares on manifolds: iterate "linearise, solve, retract".
+Which ``LinearSolver`` does the solving is the caller's choice.
 """
 # src/slamkit/estimation/graph/optimizers.py
 
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 
 from slamkit.core.spaces import Space
 from slamkit.estimation.graph.graph import FactorGraph
-from slamkit.estimation.graph.linear import NormalEquations
+from slamkit.estimation.graph.linear import DenseSolver, LinearSolver
 from slamkit.estimation.graph.values import Values
 
 __all__ = [
@@ -44,10 +45,16 @@ class Optimizer(ABC):
         max_iterations: int = 50,
         relative_tolerance: float = 1e-8,
         absolute_tolerance: float = 1e-12,
+        solver: LinearSolver | None = None,
     ) -> None:
         self._max_iterations = max_iterations
         self._relative_tolerance = relative_tolerance
         self._absolute_tolerance = absolute_tolerance
+        self._solver = solver if solver is not None else DenseSolver()
+
+    @property
+    def solver(self) -> LinearSolver:
+        return self._solver
 
     def optimize[S: Space](
         self, graph: FactorGraph[S], values: Values[S]
@@ -89,7 +96,7 @@ class GaussNewton(Optimizer):
     def _iterate[S: Space](
         self, graph: FactorGraph[S], values: Values[S], error: float
     ) -> _Step[S] | None:
-        candidate = values.retract(NormalEquations(graph, values).solve())
+        candidate = values.retract(self.solver.linearize(graph, values).solve())
         return _Step(candidate, graph.error(candidate))
 
 
@@ -105,8 +112,9 @@ class LevenbergMarquardt(Optimizer):
         initial_damping: float = 1e-4,
         damping_factor: float = 10.0,
         max_damping: float = 1e10,
+        solver: LinearSolver | None = None,
     ) -> None:
-        super().__init__(max_iterations, relative_tolerance, absolute_tolerance)
+        super().__init__(max_iterations, relative_tolerance, absolute_tolerance, solver)
         self._initial_damping = initial_damping
         self._damping_factor = damping_factor
         self._max_damping = max_damping
@@ -118,7 +126,7 @@ class LevenbergMarquardt(Optimizer):
     def _iterate[S: Space](
         self, graph: FactorGraph[S], values: Values[S], error: float
     ) -> _Step[S] | None:
-        system = NormalEquations(graph, values)
+        system = self.solver.linearize(graph, values)
         while self._damping <= self._max_damping:
             candidate = values.retract(system.solve(self._damping))
             candidate_error = graph.error(candidate)

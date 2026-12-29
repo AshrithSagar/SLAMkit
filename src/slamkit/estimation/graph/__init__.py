@@ -15,7 +15,14 @@ from slamkit.estimation.graph.factors import (
 )
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.graph_slam import GraphSlam
-from slamkit.estimation.graph.linear import NormalEquations, Ordering
+from slamkit.estimation.graph.linear import (
+    DenseSolver,
+    HessianBlock,
+    LinearSolver,
+    LinearSystem,
+    NormalEquations,
+    Ordering,
+)
 from slamkit.estimation.graph.optimizers import (
     GaussNewton,
     LevenbergMarquardt,
@@ -26,16 +33,20 @@ from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 
 __all__ = [
     "BetweenFactor",
+    "DenseSolver",
     "Factor",
     "FactorGraph",
     "GaussNewton",
     "GraphSlam",
+    "HessianBlock",
     "Key",
     "LandmarkFactor",
     "LandmarkKey",
     "LandmarkObservationFactor",
     "LandmarkPriorFactor",
     "LevenbergMarquardt",
+    "LinearSolver",
+    "LinearSystem",
     "LinearizedFactor",
     "NormalEquations",
     "OptimizationResult",

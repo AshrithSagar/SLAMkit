@@ -33,7 +33,7 @@ from slamkit.estimation.graph.factors import (
     PosePriorFactor,
 )
 from slamkit.estimation.graph.graph import FactorGraph
-from slamkit.estimation.graph.linear import NormalEquations
+from slamkit.estimation.graph.linear import LinearSystem
 from slamkit.estimation.graph.optimizers import (
     LevenbergMarquardt,
     OptimizationResult,
@@ -111,7 +111,7 @@ class GraphSlam[S: Space, C: Control](
         self._graph = FactorGraph[S]()
         self._values = Values[S]()
         self._current = PoseKey(0)
-        self._marginals: NormalEquations | None = None
+        self._marginals: LinearSystem | None = None
 
         pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
@@ -286,6 +286,7 @@ class GraphSlam[S: Space, C: Control](
         """Marginal covariance of ``keys`` from ``H⁻¹`` at the current values (cached
         until the graph or the values change)."""
         if self._marginals is None:
-            self._marginals = NormalEquations(self._graph, self._values)
-        indices = self._marginals.ordering.indices(*keys)
-        return Matrix(self._marginals.covariance()[np.ix_(indices, indices)])
+            self._marginals = self._optimizer.solver.linearize(
+                self._graph, self._values
+            )
+        return self._marginals.marginal_covariance(*keys)
