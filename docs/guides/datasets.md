@@ -46,7 +46,7 @@ result = SlamRunner(
 ).run(dataset)
 ```
 
-Sightings of other robots are dropped. Each step's command is the average over the step, and a sighting joins the step that ends nearest to it, so it can be off by half a step.
+Sightings of other robots are dropped. Each step's command is the average over the step, and a sighting joins the step that ends nearest to it, so it can be off by half a step. If that gives a step several sightings of one landmark, only the one nearest to its end is kept: associators take the readings of a step to be simultaneous, and would make a new landmark of every repeat.
 
 ## g2o pose graphs
 

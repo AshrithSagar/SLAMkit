@@ -22,7 +22,8 @@ that names no subject is a misread.
 # src/slamkit/datasets/mrclam.py
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
@@ -48,12 +49,25 @@ __all__ = [
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class _Sighting:
+    delay: float
+    """How far from the end of its step it was made, either way, in steps."""
+    observation: PointObservation[Planar, RangeBearing]
+
+
 class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
     """One robot's log, resampled to steps of ``time_step`` seconds.
 
     A step's control is the average command over its interval, and its
     observations are the sightings logged closest to its end. Ground truth is
     interpolated to the step times, and the first pose of it starts the run.
+
+    The observations of a step count as simultaneous, and associators rely on a
+    sensor seeing each landmark once at a time. So if a step is long enough for
+    several sightings of one landmark, only the one closest to its end is kept. The
+    barcode decides that, even if it is then withheld. A shorter ``time_step``
+    keeps more sightings.
 
     The dataset does not state the sensor's noise: ``range_std`` (metres) and
     ``bearing_std`` (radians) are starting points to tune. The camera is taken to
@@ -130,27 +144,36 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
 
     def _sightings(
         self, start: float, count: int
-    ) -> Mapping[int, list[PointObservation[Planar, RangeBearing]]]:
-        """Landmark sightings, keyed by the index of the step they belong to."""
+    ) -> Mapping[int, Sequence[PointObservation[Planar, RangeBearing]]]:
+        """Landmark sightings, one per landmark, keyed by the index of the step they
+        belong to."""
         subjects = {
             int(barcode): int(subject)
             for subject, barcode in RecordFile(self._directory / "Barcodes.dat").table(
                 2
             )
         }
-        by_step: dict[int, list[PointObservation[Planar, RangeBearing]]] = {}
+        by_step: dict[int, dict[int, _Sighting]] = {}
         for time, barcode, distance, bearing in self._robot_table("Measurement", 4):
             subject = subjects.get(int(barcode))
             if subject is None or subject not in self.LANDMARK_SUBJECTS:
                 continue
-            step = round((float(time) - start) / self._time_step) - 1
+            elapsed = (float(time) - start) / self._time_step
+            step = round(elapsed) - 1
             if 0 <= step < count:
                 tag = LandmarkId(subject) if self._tag_observations else None
                 measurement = RangeBearing(float(distance), float(bearing))
-                by_step.setdefault(step, []).append(
-                    PointObservation(self._sensor, measurement, tag)
+                sighting = _Sighting(
+                    abs(elapsed - round(elapsed)),
+                    PointObservation(self._sensor, measurement, tag),
                 )
-        return by_step
+                seen = by_step.setdefault(step, {})
+                if subject not in seen or sighting.delay < seen[subject].delay:
+                    seen[subject] = sighting
+        return {
+            step: [sighting.observation for sighting in seen.values()]
+            for step, seen in by_step.items()
+        }
 
     def _landmarks(self) -> Mapping[LandmarkId, Point2[WorldFrame]]:
         table = RecordFile(self._directory / "Landmark_Groundtruth.dat").table(5)

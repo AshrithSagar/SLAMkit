@@ -9,7 +9,7 @@ from slamkit.association import KnownCorrespondence
 from slamkit.core import BodyFrame, LandmarkId, WorldFrame
 from slamkit.datasets import HeldSignal, MrclamLoader, RecordFile
 from slamkit.estimation.gaussian import EkfSlam
-from slamkit.geometry import SE2
+from slamkit.geometry import SE2, Point2
 from slamkit.motion import UnicycleMotionModel
 from slamkit.pipeline import SlamRunner
 
@@ -96,6 +96,32 @@ class TestMrclamLoader:
         )
         tags = [o.tag for step in loader.load() for o in step.observations]
         assert tags == [None, None]
+
+    @pytest.mark.parametrize("tagged", [True, False])
+    def test_a_step_sees_each_landmark_once(self, tmp_path: Path, tagged: bool) -> None:
+        """A camera faster than the steps sights a landmark again and again. The
+        sighting nearest to the step's end stands for the others."""
+        directory = Fixture(tmp_path).robot(
+            odometry=[(0.0, 0.0, 0.0), (2.0, 0.0, 0.0)],
+            truth=[(0.0, 0.0, 0.0, 0.0), (2.0, 0.0, 0.0, 0.0)],
+            measurements=[
+                (0.6, 72, 6.6, 0.0),
+                (0.7, 27, 7.7, 0.0),
+                (0.9, 72, 6.9, 0.0),
+                (1.2, 72, 6.2, 0.0),
+                (1.4, 27, 7.4, 0.0),
+                (1.6, 72, 6.0, 0.0),
+            ],
+        )
+        loader = MrclamLoader(directory, time_step=1.0, tag_observations=tagged)
+        # Straight ahead of a robot at the origin: the range is where it is along x.
+        origin = SE2[WorldFrame, BodyFrame]()
+        ranges: list[list[float]] = []
+        for step in loader.load():
+            implied = [o.initialize_landmark(origin) for o in step.observations]
+            places = [Point2.of(i.position).x for i in implied if i is not None]
+            ranges.append(sorted(places))
+        assert ranges == [[6.9, 7.7], [6.0]]
 
     def test_duration_cuts_the_run(self, tmp_path: Path) -> None:
         loader = MrclamLoader(turning_log(tmp_path), time_step=0.25, duration=0.6)
