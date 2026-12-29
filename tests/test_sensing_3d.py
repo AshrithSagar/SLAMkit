@@ -16,6 +16,7 @@ from slamkit.sensing import (
     LandmarkInitialization,
     Measurement,
     MeasurementLinearization,
+    PointMeasurementModel,
     PointObservation,
     PointSensor,
     RangeBearingElevation,
@@ -226,3 +227,37 @@ class TestSensingRange:
         assert not sensing.contains(Point3[SensorFrame](4.0, 3.0, 3.0))  # too far
         assert not sensing.contains(Point3[SensorFrame](1.0, 0.0, 1.1))  # too high
         assert not sensing.contains(Point3[SensorFrame](-1.0, 0.0, 0.0))  # behind
+
+
+class TestSingularDirections:
+    """At the sensor no direction is defined; straight above it, no bearing is."""
+
+    AT = (0.0, 0.0, 0.0)
+    ABOVE = (0.0, 0.0, 7.0)
+
+    @pytest.mark.parametrize(
+        ("model", "singularity"),
+        [
+            (DirectionModel(0.01), AT),
+            (RangeBearingElevationModel(0.1, 0.01, 0.01), AT),
+            (RangeBearingElevationModel(0.1, 0.01, 0.01), ABOVE),
+        ],
+        ids=["direction", "spherical-at", "spherical-above"],
+    )
+    def test_jacobian_is_exact_down_to_a_centimetre_and_bounded_below(
+        self,
+        model: PointMeasurementModel[Spatial, Measurement[Any]],
+        singularity: tuple[float, float, float],
+    ) -> None:
+        def beside(distance: float) -> Point3[SensorFrame]:
+            x, y, z = singularity
+            return Point3[SensorFrame](x - 0.6 * distance, y + 0.8 * distance, z)
+
+        for distance in (1.0, 0.1, 0.011):
+            numeric = NumericalJacobian(1e-7)(model.project, beside(distance))
+            analytic = model.project_jacobian(beside(distance))
+            assert np.allclose(analytic, numeric, rtol=1e-6, atol=1e-6)
+        for distance in (0.01, 1e-4, 1e-9, 0.0):
+            fastest = np.linalg.norm(model.project_jacobian(beside(distance)), axis=1)
+            assert float(fastest.max()) == pytest.approx(100.0)
+            assert np.all(np.isfinite(model.project(beside(distance)).to_vector()))

@@ -13,6 +13,7 @@ from slamkit.sensing import (
     CartesianModel,
     LandmarkInitialization,
     Measurement,
+    PointMeasurementModel,
     PointSensor,
     RangeBearing,
     RangeBearingModel,
@@ -156,3 +157,31 @@ class TestSensingRange:
         )
         rng = np.random.default_rng(0)
         assert sensor.observe(POSE, LANDMARK, LandmarkId(0), rng) is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [BearingModel(0.01), RangeBearingModel(0.1, 0.01)],
+    ids=lambda m: type(m).__name__,
+)
+class TestLandmarkAtTheSensor:
+    """A bearing turns infinitely fast there, and at the sensor itself is undefined."""
+
+    def test_jacobian_is_exact_down_to_a_centimetre(
+        self, model: PointMeasurementModel[Planar, Measurement[Any]]
+    ) -> None:
+        for distance in (1.0, 0.1, 0.011):
+            point = Point2[SensorFrame](-0.6 * distance, 0.8 * distance)
+            numeric = NumericalJacobian(1e-7)(model.project, point)
+            assert np.allclose(model.project_jacobian(point), numeric, rtol=1e-6)
+
+    @pytest.mark.parametrize("distance", [0.01, 1e-4, 1e-9, 0.0])
+    def test_jacobian_stays_bounded_from_there_on(
+        self,
+        model: PointMeasurementModel[Planar, Measurement[Any]],
+        distance: float,
+    ) -> None:
+        point = Point2[SensorFrame](-0.6 * distance, 0.8 * distance)
+        rates = np.linalg.norm(model.project_jacobian(point), axis=1)
+        assert rates[-1] == pytest.approx(100.0)
+        assert np.all(np.isfinite(model.project(point).to_vector()))

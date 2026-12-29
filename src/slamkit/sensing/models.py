@@ -23,7 +23,8 @@ writing these few small functions -- no pose Jacobians, no estimator changes.
 
 import math
 from abc import abstractmethod
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, ClassVar, Self
 
 import numpy as np
 
@@ -55,6 +56,37 @@ __all__ = [
     "RangeBearingElevationModel",
     "RangeBearingModel",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class _LineOfSight:
+    """The direction from the sensor to a point, and how fast it turns when the point
+    moves sideways: the part that every model of an angle has in common.
+
+    The rate is one over the distance, so it has no bound. At distance zero there is
+    no direction at all, and an optimiser that is given contradictory readings can
+    end up there: each step brings the point closer and makes the next one smaller.
+    One reading that seems infinitely sharp then ruins the whole linear system. But
+    the rate only holds for moves that are small against the distance, and estimates
+    are off by a centimetre or more. So closer than a centimetre it would be wrong
+    anyway, and stays what it is there.
+    """
+
+    direction: tuple[float, ...]
+    turn_rate: float
+    """In radians per metre."""
+
+    _CLOSEST: ClassVar[float] = 0.01
+
+    @classmethod
+    def to(cls, *point: float) -> Self:
+        distance = math.hypot(*point)
+        if distance == 0.0:  # any direction will do: straight ahead, as for atan2
+            return cls((1.0, *(0.0 for _ in point[1:])), 1.0 / cls._CLOSEST)
+        return cls(
+            tuple(component / distance for component in point),
+            1.0 / max(distance, cls._CLOSEST),
+        )
 
 
 class PointMeasurementModel[S: Space, M: Measurement[Any]](Situated[S]):
@@ -116,9 +148,9 @@ class RangeBearingModel(InPlane, InvertiblePointMeasurementModel[Planar, RangeBe
 
     def project_jacobian(self, point: Point[Planar, SensorFrame]) -> Matrix:
         p = Point2.of(point)
-        q = p.x**2 + p.y**2
-        r = math.sqrt(q)
-        return Matrix([[p.x / r, p.y / r], [-p.y / q, p.x / q]])
+        sight = _LineOfSight.to(p.x, p.y)
+        (c, s), rate = sight.direction, sight.turn_rate
+        return Matrix([[c, s], [-s * rate, c * rate]])
 
     def unproject(self, measurement: RangeBearing) -> Point2[SensorFrame]:
         r, b = measurement.range, measurement.bearing
@@ -164,8 +196,9 @@ class BearingModel(InPlane, PointMeasurementModel[Planar, Bearing]):
 
     def project_jacobian(self, point: Point[Planar, SensorFrame]) -> Matrix:
         p = Point2.of(point)
-        q = p.x**2 + p.y**2
-        return Matrix([[-p.y / q, p.x / q]])
+        sight = _LineOfSight.to(p.x, p.y)
+        (c, s), rate = sight.direction, sight.turn_rate
+        return Matrix([[-s * rate, c * rate]])
 
     def direction(self, measurement: Bearing) -> Vec2:
         return Vec2([math.cos(measurement.angle), math.sin(measurement.angle)])
@@ -191,14 +224,15 @@ class RangeBearingElevationModel(
 
     def project_jacobian(self, point: Point[Spatial, SensorFrame]) -> Matrix:
         p = Point3.of(point)
-        r, horizontal = math.hypot(p.x, p.y, p.z), math.hypot(p.x, p.y)
-        q = horizontal**2
-        tilt = p.z / (r**2 * horizontal)
+        level = _LineOfSight.to(p.x, p.y)  # straight up, the bearing is undefined
+        upward = _LineOfSight.to(math.hypot(p.x, p.y), p.z)
+        (cb, sb), (ce, se) = level.direction, upward.direction
+        around, up = level.turn_rate, upward.turn_rate
         return Matrix(
             [
-                [p.x / r, p.y / r, p.z / r],
-                [-p.y / q, p.x / q, 0.0],
-                [-p.x * tilt, -p.y * tilt, horizontal / r**2],
+                [ce * cb, ce * sb, se],
+                [-sb * around, cb * around, 0.0],
+                [-cb * se * up, -sb * se * up, ce * up],
             ]
         )
 
@@ -257,12 +291,14 @@ class DirectionModel(InSpace, PointMeasurementModel[Spatial, Direction]):
         super().__init__(Covariance.diagonal(angular_std, angular_std))
 
     def project(self, point: Point[Spatial, SensorFrame]) -> Direction:
-        return Direction.from_vector(point.to_vector())
+        p = Point3.of(point)
+        return Direction(*_LineOfSight.to(p.x, p.y, p.z).direction)
 
     def project_jacobian(self, point: Point[Spatial, SensorFrame]) -> Matrix:
         """Moving the point sideways by ``d`` turns the direction by ``d / range``."""
-        distance = float(np.linalg.norm(point.to_vector()))
-        return Matrix(self.project(point).tangent_axes.T / distance)
+        p = Point3.of(point)
+        rate = _LineOfSight.to(p.x, p.y, p.z).turn_rate
+        return Matrix(self.project(point).tangent_axes.T * rate)
 
     def direction(self, measurement: Direction) -> Vec3:
         return measurement.to_vector()

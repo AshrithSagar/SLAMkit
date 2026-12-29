@@ -1,7 +1,17 @@
+import math
+
 import numpy as np
 import pytest
 
-from slamkit.core import BodyFrame, LandmarkId, Matrix, Planar, Vector, WorldFrame
+from slamkit.core import (
+    BodyFrame,
+    LandmarkId,
+    Matrix,
+    Planar,
+    Space,
+    Vector,
+    WorldFrame,
+)
 from slamkit.estimation.graph import (
     BetweenFactor,
     Factor,
@@ -10,19 +20,26 @@ from slamkit.estimation.graph import (
     Key,
     LandmarkKey,
     LandmarkObservationFactor,
+    LandmarkPriorFactor,
     LevenbergMarquardt,
+    NormalEquations,
     Optimizer,
     Ordering,
     PoseKey,
     PosePriorFactor,
     Values,
 )
-from slamkit.geometry import SE2, Point2
-from slamkit.probability import GaussianNoise
+from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
+from slamkit.probability import Covariance, GaussianNoise
 from slamkit.sensing import (
+    Bearing,
+    BearingModel,
+    Observation,
     PointObservation,
     PointSensor,
     RangeBearing,
+    RangeBearingElevation,
+    RangeBearingElevationModel,
     RangeBearingModel,
 )
 
@@ -101,3 +118,63 @@ class TestOptimizers:
         assert result.final_error < 1e-10
         assert np.allclose(result.values[X1].to_vector(), truth.to_vector(), atol=1e-5)
         assert np.allclose(result.values[L0].to_vector(), landmark.to_vector())
+
+
+class TestContradictoryReadings:
+    """After a wrong match, a bearing may point away from where a landmark is known to
+    be. The solution is then where the bearing can jump: at the robot, or in space
+    right above it. It has to be a solution one can go on working with."""
+
+    @staticmethod
+    def solve[S: Space](
+        pose: Pose[S, WorldFrame, BodyFrame],
+        known: Point[S, WorldFrame],
+        known_to: float,
+        start: Point[S, WorldFrame],
+        reading: Observation[S],
+    ) -> tuple[Point[S, BodyFrame], Matrix]:
+        """Where the robot sees the landmark in the end, and the joint covariance."""
+        values = Values[S]()
+        values.set_pose(X0, pose)
+        values.set_landmark(L0, start)
+        certain = GaussianNoise(Matrix(np.eye(pose.DOF) * 1e-4))
+        vague = GaussianNoise(Matrix(np.eye(known.DOF) * known_to**2))
+        graph = FactorGraph[S](
+            [
+                PosePriorFactor(X0, pose, certain),
+                LandmarkPriorFactor(L0, known, vague),
+                LandmarkObservationFactor(X0, L0, reading),
+            ]
+        )
+        solved = LevenbergMarquardt().optimize(graph, values).values
+        seen = solved[X0].inverse_transform(solved[L0])
+        return seen, NormalEquations(graph, solved).covariance()
+
+    @pytest.mark.parametrize("degrees", [170.0, 120.0])
+    def test_landmark_that_ends_up_at_the_robot(self, degrees: float) -> None:
+        camera = PointSensor("camera", BearingModel(0.02))
+        seen, covariance = self.solve(
+            SE2[WorldFrame, BodyFrame](),
+            Point2[WorldFrame](1.0, 0.0),
+            1.0,
+            Point2[WorldFrame](1.0, 0.1),
+            PointObservation(camera, Bearing(math.radians(degrees))),
+        )
+        assert np.linalg.norm(seen.to_vector()) < 0.01
+        Covariance.validate(covariance, 5)
+        assert np.all(np.linalg.eigvalsh(covariance) > 0.0)
+
+    @pytest.mark.parametrize("degrees", [170.0, 120.0])
+    def test_landmark_that_ends_up_above_the_robot(self, degrees: float) -> None:
+        lidar = PointSensor("lidar", RangeBearingElevationModel(0.1, 0.02, 0.02))
+        reading = RangeBearingElevation(7.0, math.radians(degrees), math.radians(89.0))
+        seen, covariance = self.solve(
+            SE3[WorldFrame, BodyFrame](),
+            Point3[WorldFrame](0.3, 0.0, 7.0),
+            0.1,
+            Point3[WorldFrame](0.3, 0.02, 7.0),
+            PointObservation(lidar, reading),
+        )
+        assert np.linalg.norm(seen.to_vector()[:2]) < 0.01
+        Covariance.validate(covariance, 9)
+        assert np.all(np.linalg.eigvalsh(covariance) > 0.0)
