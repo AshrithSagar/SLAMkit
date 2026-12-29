@@ -8,7 +8,7 @@ A factor is a residual ``r(x)`` with Gaussian noise ``Σ``; the graph minimises
 (its raw residual and right-perturbation Jacobians); whitening and
 linearisation are shared.
 
-The three factor types needed for landmark SLAM reuse the very same building
+The factor types needed for landmark SLAM reuse the very same building
 blocks the filters use:
 
 * ``PosePriorFactor``          : anchors the gauge (the first pose);
@@ -31,6 +31,7 @@ from slamkit.sensing.observation import Observation
 __all__ = [
     "BetweenFactor",
     "Factor",
+    "LandmarkFactor",
     "LandmarkObservationFactor",
     "LinearizedFactor",
     "PosePriorFactor",
@@ -118,7 +119,20 @@ class BetweenFactor[S: Space](Factor[S]):
         return residual, (Matrix(wrt_first), jr_inv)
 
 
-class LandmarkObservationFactor[S: Space](Factor[S]):
+class LandmarkFactor[S: Space](Factor[S]):
+    """A factor about one landmark. The landmark can turn out to be another one, so
+    these are the factors that can be re-keyed."""
+
+    @property
+    @abstractmethod
+    def landmark(self) -> LandmarkKey: ...
+
+    @abstractmethod
+    def about(self, landmark: LandmarkKey) -> LandmarkFactor[S]:
+        """The same constraint, on ``landmark`` instead."""
+
+
+class LandmarkObservationFactor[S: Space](LandmarkFactor[S]):
     """``r = h(x, l) ⊖ z``: one observation of one landmark from one pose."""
 
     def __init__(
@@ -128,6 +142,13 @@ class LandmarkObservationFactor[S: Space](Factor[S]):
         self._pose = pose
         self._landmark = landmark
         self._observation = observation
+
+    @property
+    def landmark(self) -> LandmarkKey:
+        return self._landmark
+
+    def about(self, landmark: LandmarkKey) -> LandmarkObservationFactor[S]:
+        return LandmarkObservationFactor(self._pose, landmark, self._observation)
 
     def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         linearization = self._observation.linearize(

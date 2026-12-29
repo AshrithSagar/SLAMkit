@@ -63,8 +63,9 @@ class Particle[S: Space](MapHypothesis[S, None]):
         landmarks: Mapping[LandmarkId, LandmarkBelief[S]] | None = None,
         pose_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
+        provisional: bool = False,
     ) -> None:
-        super().__init__(initializer)
+        super().__init__(initializer, provisional=provisional)
         self._pose = pose
         self._pose_covariance = (
             pose_covariance if pose_covariance is not None else self._certain(pose)
@@ -73,6 +74,8 @@ class Particle[S: Space](MapHypothesis[S, None]):
         self._landmarks: dict[LandmarkId, LandmarkBelief[S]] = (
             dict(landmarks) if landmarks else {}
         )
+        for landmark_id in self._landmarks:
+            self._tracks.start_known(landmark_id)
 
     @property
     def pose(self) -> Pose[S, WorldFrame, BodyFrame]:
@@ -107,7 +110,7 @@ class Particle[S: Space](MapHypothesis[S, None]):
             self._pose_covariance,
             self._initializer,
         )
-        twin._inherit_pending(self)
+        twin._inherit(self)
         return twin
 
     # ── Pose proposal (FastSLAM 2.0) ──────────────────────────────────────────
@@ -221,6 +224,22 @@ class Particle[S: Space](MapHypothesis[S, None]):
         self._landmarks[landmark_id] = LandmarkBelief(
             initialization.position, initialization.covariance()
         )
+
+    def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
+        return self._landmarks[landmark_id].mean
+
+    def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
+        """The product of the two Gaussians, which are independent given the
+        trajectory. The particle's weight does not change."""
+        a, b = self._landmarks[kept], self._landmarks.pop(absorbed)
+        gain = np.linalg.solve(a.covariance + b.covariance, a.covariance).T
+        self._landmarks[kept] = LandmarkBelief(
+            a.mean.oplus(Vector(gain @ b.mean.ominus(a.mean))),
+            Covariance.symmetrize(Matrix(gain @ b.covariance)),
+        )
+
+    def _drop(self, landmark_id: LandmarkId) -> None:
+        del self._landmarks[landmark_id]
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

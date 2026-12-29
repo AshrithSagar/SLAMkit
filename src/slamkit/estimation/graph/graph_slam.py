@@ -38,6 +38,8 @@ from slamkit.estimation.graph.optimizers import (
     Optimizer,
 )
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
+from slamkit.estimation.management.base import KeepEverything, MapManager
+from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.motion.controls import Control
@@ -58,7 +60,7 @@ class GraphSlam[S: Space, C: Control](
     SmoothingSlamEstimator[S, C], MapHypothesis[S, PoseKey]
 ):
     """Incremental-batch GraphSLAM, composed from a motion model, a data
-    associator and a nonlinear optimiser.
+    associator, a nonlinear optimiser and a map manager.
 
     ``predict`` adds a pose and a between-factor; ``update`` adds landmark
     factors; every ``optimize_every`` updates the whole graph is re-solved
@@ -73,7 +75,8 @@ class GraphSlam[S: Space, C: Control](
     marginals say that the pose is known well, but the pose has not moved to where
     the measurements put it. An ``interim_optimizer`` runs on every update that is
     not followed by a full optimisation. A single iteration is enough to keep up:
-    ``LevenbergMarquardt(max_iterations=1)``.
+    ``LevenbergMarquardt(max_iterations=1)``. Whenever the map manager changes the
+    map, the graph is re-solved (unless automatic optimisation is disabled).
     """
 
     def __init__(
@@ -87,10 +90,12 @@ class GraphSlam[S: Space, C: Control](
         initializer: LandmarkInitializer | None = None,
         report_covariance: bool = False,
         interim_optimizer: Optimizer | None = None,
+        map_manager: MapManager | None = None,
     ) -> None:
         if optimize_every < 0:
             raise ValueError("optimize_every must be non-negative")
-        super().__init__(initializer)
+        self._map_manager = map_manager if map_manager is not None else KeepEverything()
+        super().__init__(initializer, provisional=self._map_manager.starts_provisional)
         self._motion_model = motion_model
         self._associator = associator
         self._optimizer = optimizer if optimizer is not None else LevenbergMarquardt()
@@ -99,6 +104,7 @@ class GraphSlam[S: Space, C: Control](
         self._report_covariance = report_covariance
         self._updates = 0
         self._optimal = False
+        self._revision = 0
         self._graph = FactorGraph[S]()
         self._values = Values[S]()
         self._current = PoseKey(0)
@@ -146,6 +152,10 @@ class GraphSlam[S: Space, C: Control](
             self.optimize()
         elif self._interim_optimizer is not None:
             self._solve(self._interim_optimizer)
+        revision = self._revision
+        self._map_manager.manage(self, observations)
+        if self._optimize_every and self._revision != revision:
+            self.optimize()
 
     def estimate(self) -> SlamEstimate[S]:
         return SlamEstimate(
@@ -158,6 +168,7 @@ class GraphSlam[S: Space, C: Control](
                 if self._report_covariance and self._optimal
                 else None
             ),
+            provisional=self.provisional_landmarks,
         )
 
     def trajectory(self) -> Sequence[Pose[S, WorldFrame, BodyFrame]]:
@@ -219,6 +230,26 @@ class GraphSlam[S: Space, C: Control](
                 LandmarkObservationFactor(sighting.anchor, key, sighting.observation)
             )
 
+    def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
+        return self._values[LandmarkKey(landmark_id)]
+
+    def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
+        """Every reading of ``absorbed`` becomes one of ``kept``. Exact, because the
+        graph still has them all; the next optimisation works out where the
+        landmark, and the trajectory, then have to be."""
+        old = LandmarkKey(absorbed)
+        self._graph.rekey(old, LandmarkKey(kept))
+        self._values.drop_landmark(old)
+        self._invalidate()
+
+    def _drop(self, landmark_id: LandmarkId) -> None:
+        """Forgets the readings too: unlike a filter, a graph can take back what a
+        landmark that never existed has done to the trajectory."""
+        key = LandmarkKey(landmark_id)
+        self._graph.drop(key)
+        self._values.drop_landmark(key)
+        self._invalidate()
+
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     def _solve(self, optimizer: Optimizer) -> OptimizationResult[S]:
@@ -229,6 +260,11 @@ class GraphSlam[S: Space, C: Control](
 
     def _add_factor(self, factor: Factor[S]) -> None:
         self._graph.add(factor)
+        self._invalidate()
+
+    def _invalidate(self) -> None:
+        """The graph has changed: what was computed from it no longer holds."""
+        self._revision += 1
         self._marginals = None
         self._optimal = False
 

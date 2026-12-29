@@ -133,6 +133,12 @@ class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
         """``T_bs⁻¹ T_wb⁻¹ l``: the landmark as this sensor sees it."""
         return (pose @ self._extrinsic).inverse_transform(landmark)
 
+    def covers(
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
+    ) -> bool:
+        """Whether ``landmark`` lies within the sensing range."""
+        return self._sensing_range.contains(self.in_sensor_frame(pose, landmark))
+
     def predict_measurement(
         self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> M:
@@ -279,6 +285,11 @@ class PointObservation[S: Space, M: Measurement[Any]](Observation[S]):
 
     def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
         return self._sensor.ray(self._measurement, pose)
+
+    def covers(
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
+    ) -> bool:
+        return self._sensor.covers(pose, landmark)
 
     def __repr__(self) -> str:
         return f"PointObservation(sensor={self.sensor_name!r}, measurement={self._measurement!r}, tag={self._tag})"

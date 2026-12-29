@@ -13,16 +13,34 @@ from slamkit.estimation.estimator import (
 )
 from slamkit.estimation.gaussian import EkfSlam, GaussianSlam, UkfSlam
 from slamkit.estimation.graph import GraphSlam
+from slamkit.estimation.management import (
+    Confirmation,
+    KeepEverything,
+    MahalanobisMerging,
+    ManagerSequence,
+    MapManager,
+    SparsePruning,
+    UnseenPruning,
+)
 from slamkit.estimation.particle import FastSlam
+from slamkit.estimation.tracks import LandmarkTrack
 
 __all__ = [
+    "Confirmation",
     "EkfSlam",
     "FastSlam",
     "GaussianSlam",
     "GraphSlam",
+    "KeepEverything",
+    "LandmarkTrack",
+    "MahalanobisMerging",
+    "ManagerSequence",
     "MapHypothesis",
+    "MapManager",
     "SlamEstimate",
     "SlamEstimator",
     "SmoothingSlamEstimator",
+    "SparsePruning",
     "UkfSlam",
+    "UnseenPruning",
 ]

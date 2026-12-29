@@ -13,7 +13,9 @@ need, all of which return plain vectors, matrices and geometry --
 * ``initialize_landmark`` : the inverse model ``l = h⁻¹(x, z)``, if one reading
                             fixes the landmark (``None`` for bearing-only);
 * ``ray``                 : the half-line the reading confines the landmark to
-                            (delayed initialisation by triangulation).
+                            (delayed initialisation by triangulation);
+* ``covers``              : whether the sensor that made the reading would also
+                            have seen a landmark elsewhere (negative evidence).
 
 So every estimator consumes range-bearing, cartesian, bearing-only, or any
 future point sensor through this one interface.
@@ -126,3 +128,9 @@ class Observation[S: Space](ABC):
     @abstractmethod
     def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
         """The world-frame half-line from the sensor along which the landmark lies."""
+
+    @abstractmethod
+    def covers(
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
+    ) -> bool:
+        """Whether the sensor, at ``pose``, has ``landmark`` in its field of view."""

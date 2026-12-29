@@ -13,7 +13,9 @@ estimator is configured by composing those parts.
 
 from abc import ABC, abstractmethod
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+import numpy as np
 
 from slamkit.association.base import (
     Association,
@@ -27,6 +29,7 @@ from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.estimation.tracks import LandmarkTrack, LandmarkTracks
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
@@ -51,6 +54,21 @@ class SlamEstimate[S: Space]:
         default_factory=dict[LandmarkId, Point[S, WorldFrame]]
     )
     pose_covariance: Matrix | None = None
+    provisional: frozenset[LandmarkId] = frozenset()
+    """Those of ``landmarks`` that still have to prove themselves. Always empty
+    unless the estimator's ``MapManager`` tells the two apart."""
+
+    def confirmed(self) -> SlamEstimate[S]:
+        """The same estimate with only its confirmed landmarks."""
+        return replace(
+            self,
+            landmarks={
+                lid: point
+                for lid, point in self.landmarks.items()
+                if lid not in self.provisional
+            },
+            provisional=frozenset(),
+        )
 
 
 class SlamEstimator[S: Space, C: Control](ABC):
@@ -90,20 +108,27 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
 
     An EKF holds one such hypothesis; a factor graph holds one; a particle
     filter holds one *per particle*. Each implements only how a matched or a
-    new landmark changes it -- the association round-trip, and the buffering
-    of sightings of landmarks that cannot be initialised yet, are shared.
+    new landmark changes it, and how two landmarks become one or one is
+    dropped -- the association round-trip, the buffering of sightings of
+    landmarks that cannot be initialised yet, and the sighting history that map
+    managers judge landmarks by are shared.
 
     ``A`` is the *anchor* each sighting is stamped with (see ``anchor``).
     """
 
     def __init__(
-        self, initializer: LandmarkInitializer | None = None, max_sightings: int = 20
+        self,
+        initializer: LandmarkInitializer | None = None,
+        max_sightings: int = 20,
+        provisional: bool = False,
     ) -> None:
+        """With ``provisional``, new landmarks stay unconfirmed until ``confirm``."""
         self._initializer = (
             initializer if initializer is not None else FallbackInitializer.standard()
         )
         self._max_sightings = max_sightings
         self._pending: dict[LandmarkId, list[Sighting[S, A]]] = {}
+        self._tracks = LandmarkTracks(provisional)
 
     @property
     @abstractmethod
@@ -160,6 +185,7 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
             return False
         del self._pending[landmark_id]
         self.add_landmark(landmark_id, initialization, sightings)
+        self._tracks.start(landmark_id)
         return True
 
     def assimilate(
@@ -177,8 +203,104 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
                     self.introduce(observation, landmark_id)
                 case Unassociated():
                     pass
+        self.record(observations, associations)
         return associations
 
-    def _inherit_pending(self, other: MapHypothesis[S, A]) -> None:
-        """Copy ``other``'s pending sightings (for hypotheses that fork)."""
+    def record(
+        self,
+        observations: Sequence[Observation[S]],
+        associations: Sequence[Association],
+    ) -> None:
+        """Note in the landmarks' tracks what an applied batch was of."""
+        scans: dict[str, set[LandmarkId]] = {}
+        mapped = set(self.landmark_ids())
+        for observation, association in zip(observations, associations, strict=True):
+            match association:
+                case Matched(landmark_id) | NewLandmark(landmark_id):
+                    if landmark_id in mapped:
+                        scans.setdefault(observation.sensor_name, set()).add(
+                            landmark_id
+                        )
+                case Unassociated():
+                    pass
+        self._tracks.advance(scans.values())
+
+    # ── Map management ────────────────────────────────────────────────────────
+
+    @abstractmethod
+    def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
+        """Where a mapped landmark is believed to be."""
+
+    @property
+    def provisional_landmarks(self) -> frozenset[LandmarkId]:
+        """The mapped landmarks that are not confirmed."""
+        return self._tracks.provisional
+
+    @property
+    def updates(self) -> int:
+        """How many batches have been folded in; the clock of ``track``."""
+        return self._tracks.now
+
+    def track(self, landmark_id: LandmarkId) -> LandmarkTrack:
+        """The sighting history of a mapped landmark."""
+        return self._tracks[landmark_id]
+
+    def confirm(self, landmark_id: LandmarkId) -> None:
+        """Stop treating a landmark as provisional."""
+        self._tracks.confirm(landmark_id)
+
+    def miss(self, landmark_id: LandmarkId) -> None:
+        """Note that a landmark was not seen when it should have been."""
+        self._tracks.miss(landmark_id)
+
+    def squared_separations(self, landmark_ids: Sequence[LandmarkId]) -> Matrix:
+        """How many standard deviations apart each pair is, squared: entry ``(i, j)``
+        is ``dᵀ S⁻¹ d`` for ``d = lᵢ - lⱼ`` and ``S`` its covariance, correlation
+        between the two included. A landmark is infinitely far from itself.
+
+        For two sightings of one point it is χ²-distributed, with as many degrees
+        of freedom as a point has. All pairs at once, because one pair at a time
+        is too slow for a particle filter.
+        """
+        n = len(landmark_ids)
+        squared = np.full((n, n), np.inf)
+        if n < 2:
+            return Matrix(squared)
+        positions = np.array([self.landmark(lid).to_vector() for lid in landmark_ids])
+        dof = positions.shape[1]
+        joint = self.covariance(landmark_ids)[-n * dof :, -n * dof :]
+        blocks = joint.reshape(n, dof, n, dof).transpose(0, 2, 1, 3)
+        i, j = np.triu_indices(n, k=1)
+        difference = positions[i] - positions[j]
+        covariance = blocks[i, i] + blocks[j, j] - blocks[i, j] - blocks[j, i]
+        squared[i, j] = squared[j, i] = np.einsum(
+            "ka,kab,kb->k", difference, np.linalg.inv(covariance), difference
+        )
+        return Matrix(squared)
+
+    def merge(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
+        """Declare two landmarks to be the same one, known as ``kept`` from now on."""
+        if kept == absorbed:
+            raise ValueError("a landmark cannot be merged with itself")
+        self._unite(kept, absorbed)
+        self._tracks.merge(kept, absorbed)
+
+    def remove(self, landmark_id: LandmarkId) -> None:
+        """Take a landmark out of the map."""
+        self._drop(landmark_id)
+        self._tracks.forget(landmark_id)
+
+    @abstractmethod
+    def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
+        """Condition the belief on both being at the same place, then drop ``absorbed``."""
+
+    @abstractmethod
+    def _drop(self, landmark_id: LandmarkId) -> None:
+        """Remove a landmark from the belief, leaving the rest as it is."""
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _inherit(self, other: MapHypothesis[S, A]) -> None:
+        """Copy ``other``'s pending sightings and tracks (for hypotheses that fork)."""
         self._pending = {lid: list(s) for lid, s in other._pending.items()}
+        self._tracks = other._tracks.copy()

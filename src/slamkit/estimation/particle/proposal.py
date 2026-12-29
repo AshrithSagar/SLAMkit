@@ -116,3 +116,4 @@ class ObservationProposal(PoseProposal):
                     particle.introduce(observation, landmark_id)
                 case _:
                     pass
+        particle.record(observations, associations)

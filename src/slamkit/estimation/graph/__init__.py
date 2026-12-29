@@ -7,6 +7,7 @@ Graph-based SLAM
 from slamkit.estimation.graph.factors import (
     BetweenFactor,
     Factor,
+    LandmarkFactor,
     LandmarkObservationFactor,
     LinearizedFactor,
     PosePriorFactor,
@@ -29,6 +30,7 @@ __all__ = [
     "GaussNewton",
     "GraphSlam",
     "Key",
+    "LandmarkFactor",
     "LandmarkKey",
     "LandmarkObservationFactor",
     "LevenbergMarquardt",

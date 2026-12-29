@@ -27,6 +27,8 @@ from slamkit.estimation.gaussian.linearizer import (
     UnscentedLinearizer,
 )
 from slamkit.estimation.gaussian.state import GaussianSlamState
+from slamkit.estimation.management.base import KeepEverything, MapManager
+from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.motion.controls import Control
@@ -48,7 +50,7 @@ __all__ = [
 
 class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, None]):
     """Kalman-filter SLAM, composed from a motion model, a data associator, a
-    linearizer and a landmark initializer."""
+    linearizer, a landmark initializer and a map manager."""
 
     def __init__(
         self,
@@ -58,8 +60,10 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
         initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
         initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
+        map_manager: MapManager | None = None,
     ) -> None:
-        super().__init__(initializer)
+        self._map_manager = map_manager if map_manager is not None else KeepEverything()
+        super().__init__(initializer, provisional=self._map_manager.starts_provisional)
         self._motion_model = motion_model
         self._associator = associator
         self._linearizer = linearizer
@@ -91,10 +95,14 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
 
     def update(self, observations: Sequence[Observation[S]]) -> None:
         self.assimilate(observations, self._associator)
+        self._map_manager.manage(self, observations)
 
     def estimate(self) -> SlamEstimate[S]:
         return SlamEstimate(
-            self._state.pose, self._state.landmarks, self._state.pose_covariance
+            self._state.pose,
+            self._state.landmarks,
+            self._state.pose_covariance,
+            self.provisional_landmarks,
         )
 
     # ── MapHypothesis ─────────────────────────────────────────────────────────
@@ -130,17 +138,12 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
     def update_landmark(
         self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
-        """The Kalman update, with the Joseph-form covariance for numerical robustness."""
-        state = self._state
         linearization = self.linearize(observation, landmark_id)
-        h = state.embed(linearization, landmark_id)
-        r = linearization.noise_covariance
-        p = state.covariance
-        s = Covariance.propagate(h, p) + r
-        gain = np.linalg.solve(s, h @ p).T
-        i_kh = np.eye(state.dim) - gain @ h
-        corrected = i_kh @ p @ i_kh.T + gain @ r @ gain.T
-        state.correct(Vector(gain @ linearization.innovation), Matrix(corrected))
+        self._condition(
+            linearization.innovation,
+            self._state.embed(linearization, landmark_id),
+            linearization.noise_covariance,
+        )
 
     def add_landmark(
         self,
@@ -149,6 +152,35 @@ class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, N
         sightings: Sequence[Sighting[S, None]],
     ) -> None:
         self._state.augment(landmark_id, initialization)
+
+    def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
+        return self._state.landmark(landmark_id)
+
+    def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
+        """A Kalman update with the noise-free measurement ``kept - absorbed = 0``.
+        It corrects the pose and every other landmark too: merging closes a loop."""
+        difference = self.landmark(kept).ominus(self.landmark(absorbed))
+        dof = difference.shape[0]
+        h = np.zeros((dof, self._state.dim))
+        h[:, self._state.block(kept)] = np.eye(dof)
+        h[:, self._state.block(absorbed)] = -np.eye(dof)
+        self._condition(Vector(-difference), Matrix(h), Matrix(np.zeros((dof, dof))))
+        self._state.drop(absorbed)
+
+    def _drop(self, landmark_id: LandmarkId) -> None:
+        self._state.drop(landmark_id)
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _condition(self, innovation: Vector, h: Matrix, r: Matrix) -> None:
+        """The Kalman update, with the Joseph-form covariance for numerical robustness."""
+        state = self._state
+        p = state.covariance
+        s = Covariance.propagate(h, p) + r
+        gain = np.linalg.solve(s, h @ p).T
+        i_kh = np.eye(state.dim) - gain @ h
+        corrected = i_kh @ p @ i_kh.T + gain @ r @ gain.T
+        state.correct(Vector(gain @ innovation), Matrix(corrected))
 
 
 class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
@@ -161,6 +193,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
         initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
+        map_manager: MapManager | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -169,6 +202,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initial_pose,
             initial_covariance,
             initializer,
+            map_manager,
         )
 
 
@@ -187,6 +221,7 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
         transform: UnscentedTransform | None = None,
+        map_manager: MapManager | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -195,4 +230,5 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             initial_pose,
             initial_covariance,
             initializer,
+            map_manager,
         )

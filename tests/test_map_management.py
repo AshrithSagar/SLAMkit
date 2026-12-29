@@ -1,0 +1,470 @@
+"""Merging, removing and judging landmarks, on every backend, in 2D and 3D."""
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pytest
+
+from slamkit.association import (
+    DataAssociator,
+    KnownCorrespondence,
+)
+from slamkit.core import (
+    BodyFrame,
+    LandmarkId,
+    Planar,
+    Space,
+    Vector,
+    WorldFrame,
+)
+from slamkit.estimation import (
+    Confirmation,
+    EkfSlam,
+    FastSlam,
+    GraphSlam,
+    MahalanobisMerging,
+    ManagerSequence,
+    MapHypothesis,
+    MapManager,
+    SlamEstimator,
+    SparsePruning,
+    UkfSlam,
+    UnseenPruning,
+)
+from slamkit.estimation.graph import (
+    LandmarkKey,
+)
+from slamkit.estimation.particle import (
+    ObservationProposal,
+    Particle,
+)
+from slamkit.estimation.tracks import LandmarkTracks
+from slamkit.geometry import SE3, Point, Point2, Point3, Pose
+from slamkit.motion import (
+    Control,
+    MotionModel,
+    Odometry,
+    Odometry3,
+    OdometryMotionModel,
+    OdometryMotionModel3,
+)
+from slamkit.probability import ChiSquare
+from slamkit.sensing import (
+    CartesianModel,
+    Observation,
+    PointObservation,
+    PointSensor,
+    RangeBearingElevationModel,
+    RangeBearingModel,
+    RelativePosition,
+    SensingRange,
+    Sensor,
+)
+
+A, B, C = LandmarkId(0), LandmarkId(1), LandmarkId(2)
+"""``A`` and ``B`` are one landmark under two ids; ``C`` is another."""
+
+
+@dataclass(frozen=True)
+class World[S: Space, U: Control]:
+    """A robot that takes a few noisy readings of two landmarks along a curve."""
+
+    motion_model: MotionModel[S, U]
+    control: U
+    landmark: Point[S, WorldFrame]
+    other: Point[S, WorldFrame]
+    sensor: Sensor[S]
+
+    def batches(self, relabel: bool = False) -> Sequence[Sequence[Observation[S]]]:
+        """The first landmark is ``A`` in the first half and ``B`` in the second,
+        unless ``relabel`` gives it its right name throughout."""
+        rng = np.random.default_rng(0)
+        pose: Pose[S, WorldFrame, BodyFrame] = self.motion_model.geometry.identity()
+        batches: list[Sequence[Observation[S]]] = []
+        for i in range(6):
+            pose = self.motion_model.sample(pose, self.control, rng)
+            tag = A if i < 3 or relabel else B
+            seen = [
+                self.sensor.observe(pose, self.landmark, tag, rng),
+                self.sensor.observe(pose, self.other, C, rng),
+            ]
+            batches.append([o for o in seen if o is not None])
+        return batches
+
+    def drive(self, slam: SlamEstimator[S, U], relabel: bool = False) -> None:
+        for observations in self.batches(relabel):
+            slam.step(self.control, observations)
+
+
+PLANE = World(
+    OdometryMotionModel(),
+    Odometry(1.0, 0.0, 0.2),
+    Point2[WorldFrame](4.0, 5.0),
+    Point2[WorldFrame](7.0, -2.0),
+    PointSensor("lidar", RangeBearingModel(0.1, 0.02)),
+)
+SPACE = World(
+    OdometryMotionModel3(),
+    Odometry3(SE3[BodyFrame, BodyFrame].exp(Vector([1.0, 0.0, 0.1, 0.05, 0.0, 0.2]))),
+    Point3[WorldFrame](4.0, 5.0, 2.0),
+    Point3[WorldFrame](7.0, -2.0, -1.0),
+    PointSensor("lidar", RangeBearingElevationModel(0.1, 0.02, 0.02)),
+)
+in_both_spaces = pytest.mark.parametrize(
+    "world", [PLANE, SPACE], ids=["planar", "spatial"]
+)
+
+on_every_backend = pytest.mark.parametrize(
+    "backend", ["ekf", "ukf", "fastslam", "graph"]
+)
+
+
+def build[S: Space, U: Control](
+    backend: str,
+    motion_model: MotionModel[S, U],
+    associator: DataAssociator,
+    map_manager: MapManager | None = None,
+) -> SlamEstimator[S, U]:
+    match backend:
+        case "ekf":
+            return EkfSlam(motion_model, associator, map_manager=map_manager)
+        case "ukf":
+            return UkfSlam(motion_model, associator, map_manager=map_manager)
+        case "fastslam":
+            return FastSlam(
+                motion_model,
+                associator,
+                np.random.default_rng(0),
+                num_particles=3,
+                proposal=ObservationProposal(),
+                map_manager=map_manager,
+            )
+        case _:
+            return GraphSlam(motion_model, associator, map_manager=map_manager)
+
+
+def hypotheses(slam: SlamEstimator[Any, Any]) -> Sequence[MapHypothesis[Any, Any]]:
+    if isinstance(slam, FastSlam):
+        return slam.particles
+    assert isinstance(slam, MapHypothesis)
+    return [slam]
+
+
+class TestMerge:
+    @in_both_spaces
+    def test_gaussian_conditions_on_the_difference_being_zero(
+        self, world: World[Any, Any]
+    ) -> None:
+        """Against the textbook formula for conditioning a joint Gaussian, applied
+        after a change of variables that makes ``B - A`` a variable of its own."""
+        slam = EkfSlam(world.motion_model, KnownCorrespondence())
+        world.drive(slam)
+        state = slam.state
+        dof = world.landmark.DOF
+        a, b = state.block(A), state.block(B)
+        change = np.eye(state.dim)
+        change[b, a] = -np.eye(dof)
+        joint = change @ state.covariance @ change.T
+        offset = state.landmark(B).ominus(state.landmark(A))
+        rest = [i for i in range(state.dim) if not b.start <= i < b.stop]
+        gain = joint[np.ix_(rest, range(b.start, b.stop))] @ np.linalg.inv(joint[b, b])
+        expected = (
+            joint[np.ix_(rest, rest)]
+            - gain @ joint[np.ix_(range(*b.indices(state.dim)), rest)]
+        )
+        shift = -gain @ offset
+        pose = state.pose.oplus(Vector(shift[: state.pose.DOF]))
+        landmark = state.landmark(A).oplus(Vector(shift[a]))
+
+        slam.merge(A, B)
+
+        assert set(slam.landmark_ids()) == {A, C}
+        assert np.allclose(state.covariance, expected, atol=1e-12)
+        assert np.allclose(state.pose.ominus(pose), 0.0, atol=1e-12)
+        assert np.allclose(state.landmark(A).ominus(landmark), 0.0, atol=1e-12)
+        assert state.block(C).stop == state.dim
+
+    @in_both_spaces
+    def test_graph_ends_up_as_if_association_had_been_right(
+        self, world: World[Any, Any]
+    ) -> None:
+        split = GraphSlam(world.motion_model, KnownCorrespondence(), optimize_every=0)
+        right = GraphSlam(world.motion_model, KnownCorrespondence(), optimize_every=0)
+        world.drive(split)
+        world.drive(right, relabel=True)
+        split.optimize()
+        right.optimize()
+        factors = len(split.graph)
+
+        split.merge(A, B)
+        merged = split.optimize()
+
+        assert len(split.graph) == factors
+        assert LandmarkKey(B) not in split.values
+        assert merged.final_error <= merged.initial_error
+        assert merged.final_error == pytest.approx(right.graph.error(right.values))
+        assert split.landmark(A).distance_to(right.landmark(A)) < 1e-4
+        assert split.current_pose.position.distance_to(right.current_pose.position) < (
+            1e-4
+        )
+
+    @in_both_spaces
+    def test_particle_multiplies_the_two_gaussians(
+        self, world: World[Any, Any]
+    ) -> None:
+        slam = FastSlam(
+            world.motion_model,
+            KnownCorrespondence(),
+            np.random.default_rng(0),
+            num_particles=1,
+        )
+        world.drive(slam)
+        particle = slam.particles[0]
+        a, b, other = (particle.landmarks[lid] for lid in (A, B, C))
+        ia, ib = np.linalg.inv(a.covariance), np.linalg.inv(b.covariance)
+        covariance = np.linalg.inv(ia + ib)
+        mean = covariance @ (ia @ a.mean.to_vector() + ib @ b.mean.to_vector())
+
+        particle.merge(A, B)
+
+        assert set(particle.landmark_ids()) == {A, C}
+        assert np.allclose(particle.landmarks[A].covariance, covariance)
+        assert np.allclose(particle.landmarks[A].mean.to_vector(), mean)
+        assert particle.landmarks[C] is other
+
+    def test_rejects_merging_a_landmark_with_itself(self) -> None:
+        slam = EkfSlam(PLANE.motion_model, KnownCorrespondence())
+        PLANE.drive(slam)
+        with pytest.raises(ValueError):
+            slam.merge(A, A)
+
+
+@in_both_spaces
+@on_every_backend
+class TestEveryBackend:
+    def test_squared_separation(self, backend: str, world: World[Any, Any]) -> None:
+        slam = build(backend, world.motion_model, KnownCorrespondence())
+        world.drive(slam)
+        for hypothesis in hypotheses(slam):
+            squared = hypothesis.squared_separations([A, B, C])
+            dof = world.landmark.DOF
+            joint = hypothesis.covariance([A, C])[-2 * dof :, -2 * dof :]
+            contrast = np.hstack((np.eye(dof), -np.eye(dof)))
+            d = hypothesis.landmark(A).ominus(hypothesis.landmark(C))
+            expected = float(d @ np.linalg.inv(contrast @ joint @ contrast.T) @ d)
+            assert squared[0, 2] == pytest.approx(expected)
+            assert np.array_equal(squared, squared.T)
+            assert np.all(np.isinf(np.diag(squared)))
+
+    def test_remove_leaves_the_rest(self, backend: str, world: World[Any, Any]) -> None:
+        slam = build(backend, world.motion_model, KnownCorrespondence())
+        world.drive(slam)
+        for hypothesis in hypotheses(slam):
+            pose, other = hypothesis.current_pose, hypothesis.landmark(C)
+            hypothesis.remove(A)
+            assert set(hypothesis.landmark_ids()) == {B, C}
+            assert hypothesis.current_pose is pose
+            assert hypothesis.landmark(C) is other
+        world.drive(slam)  # the belief is still in working order
+
+    def test_merging_manager_finds_the_duplicate(
+        self, backend: str, world: World[Any, Any]
+    ) -> None:
+        slam = build(
+            backend,
+            world.motion_model,
+            KnownCorrespondence(),
+            map_manager=MahalanobisMerging(confidence=0.999),
+        )
+        world.drive(slam)
+        gate = ChiSquare.quantile(0.999, world.landmark.DOF)
+        for hypothesis in hypotheses(slam):
+            if isinstance(hypothesis, Particle) and len(hypothesis.landmarks) == 3:
+                # Given a trajectory that is off, the two really are apart.
+                assert hypothesis.squared_separations([A, B])[0, 1] > gate
+            else:
+                assert set(hypothesis.landmark_ids()) in ({A, C}, {B, C})
+
+
+def test_forgetting_a_landmark_in_the_graph_takes_its_readings_along() -> None:
+    slam = GraphSlam(PLANE.motion_model, KnownCorrespondence())
+    PLANE.drive(slam)
+    before = len(slam.graph)
+    slam.remove(A)
+    assert len(slam.graph) == before - 3
+    assert slam.optimize().converged
+
+
+class TestTracks:
+    def test_counts_updates_not_readings(self) -> None:
+        tracks = LandmarkTracks()
+        tracks.start(A)
+        tracks.advance([{A}, {A}])  # two sensors, one update
+        tracks.advance([])
+        assert (tracks[A].sightings, tracks[A].last_seen, tracks.now) == (1, 1, 2)
+
+    def test_rivals_are_landmarks_seen_by_one_sensor_at_once(self) -> None:
+        tracks = LandmarkTracks()
+        for landmark_id in (A, B, C):
+            tracks.start(landmark_id)
+        tracks.advance([{A, B}, {C}])
+        assert tracks[A].rivals == {B}
+        assert tracks[C].rivals == frozenset()
+
+    def test_merge_joins_histories(self) -> None:
+        tracks = LandmarkTracks(provisional=True)
+        for landmark_id in (A, B, C):
+            tracks.start(landmark_id)
+        tracks.advance([{A}])
+        tracks.advance([{B, C}])
+        tracks.confirm(B)
+        tracks.merge(A, B)
+        assert tracks[A].sightings == 2
+        assert tracks[A].confirmed
+        assert tracks[A].rivals == {C}
+        assert tracks[C].rivals == {A}
+        assert tracks.provisional == {C}
+
+    def test_a_sighting_clears_the_misses(self) -> None:
+        tracks = LandmarkTracks()
+        tracks.start(A)
+        tracks.miss(A)
+        assert tracks[A].misses == 1
+        tracks.advance([{A}])
+        assert tracks[A].misses == 0
+
+    def test_copy_is_independent(self) -> None:
+        tracks = LandmarkTracks()
+        tracks.start(A)
+        twin = tracks.copy()
+        twin.advance([{A}])
+        twin.forget(A)
+        assert (tracks.now, tracks[A].sightings) == (0, 0)
+
+
+EYE = PointSensor(
+    "eye",
+    CartesianModel(0.1, 0.1),
+    sensing_range=SensingRange(max_range=10.0, field_of_view=math.pi),
+)
+"""Looks ahead; does not see what is behind the robot."""
+
+
+def see(
+    x: float,
+    y: float,
+    tag: LandmarkId,
+    sensor: PointSensor[Planar, RelativePosition] = EYE,
+) -> PointObservation[Planar, RelativePosition]:
+    return PointObservation(sensor, RelativePosition(float(x), float(y)), tag)
+
+
+def standing_robot(
+    manager: MapManager, *batches: Sequence[Observation[Planar]]
+) -> EkfSlam[Planar, Odometry]:
+    """An EKF that has not moved, after some updates."""
+    slam = EkfSlam(OdometryMotionModel(), KnownCorrespondence(), map_manager=manager)
+    for batch in batches:
+        slam.update(batch)
+    return slam
+
+
+class TestMerging:
+    def test_merges_into_the_better_known_landmark(self) -> None:
+        slam = standing_robot(
+            MahalanobisMerging(), [see(5, 0, B)], [see(5, 0, B)], [see(5.1, 0, A)]
+        )
+        assert set(slam.landmark_ids()) == {B}
+        assert slam.track(B).sightings == 3
+
+    def test_keeps_landmarks_seen_side_by_side(self) -> None:
+        slam = standing_robot(MahalanobisMerging(), [see(5, 0, A), see(5.1, 0, B)])
+        assert set(slam.landmark_ids()) == {A, B}
+
+    def test_merges_what_two_sensors_took_for_two_landmarks(self) -> None:
+        second = PointSensor("second", CartesianModel(0.1, 0.1))
+        slam = standing_robot(
+            MahalanobisMerging(), [see(5, 0, A), see(5.1, 0, B, second)]
+        )
+        assert set(slam.landmark_ids()) == {A}
+
+    def test_keeps_landmarks_that_are_apart(self) -> None:
+        slam = standing_robot(MahalanobisMerging(), [see(5, 0, A)], [see(6, 0, B)])
+        assert set(slam.landmark_ids()) == {A, B}
+
+    def test_merges_a_whole_cluster(self) -> None:
+        slam = standing_robot(
+            MahalanobisMerging(), [see(5, 0, A)], [see(5.1, 0, B)], [see(5, 0.1, C)]
+        )
+        assert len(slam.landmark_ids()) == 1
+
+    @pytest.mark.parametrize("confidence", [0.0, 1.0])
+    def test_rejects_a_confidence_that_is_no_probability(
+        self, confidence: float
+    ) -> None:
+        with pytest.raises(ValueError):
+            MahalanobisMerging(confidence)
+
+
+class TestLifeCycle:
+    def test_nothing_is_provisional_by_default(self) -> None:
+        slam = EkfSlam(OdometryMotionModel(), KnownCorrespondence())
+        slam.update([see(5, 0, A)])
+        assert slam.estimate().provisional == frozenset()
+        assert set(slam.estimate().confirmed().landmarks) == {A}
+
+    def test_confirmed_after_enough_updates(self) -> None:
+        slam = standing_robot(Confirmation(2), [see(5, 0, A), see(5, 3, B)])
+        assert slam.estimate().provisional == {A, B}
+        assert slam.estimate().confirmed().landmarks == {}
+        slam.update([see(5, 0, A)])
+        estimate = slam.estimate()
+        assert estimate.provisional == {B}
+        assert set(estimate.landmarks) == {A, B}
+        assert set(estimate.confirmed().landmarks) == {A}
+
+    def test_sparse_pruning_drops_the_unconfirmed(self) -> None:
+        manager = ManagerSequence(Confirmation(2), SparsePruning(within=3))
+        again = [see(5, 0, A)]
+        slam = standing_robot(manager, [see(5, 0, A), see(5, 3, B)], again, again)
+        assert set(slam.landmark_ids()) == {A, B}
+        slam.update(again)
+        assert set(slam.landmark_ids()) == {A}
+
+
+class TestUnseenPruning:
+    FIRST = (see(5, 0, A), see(5, 3, B))
+    AGAIN = (see(5, 0, A),)
+
+    def test_drops_what_is_missed_in_plain_view(self) -> None:
+        slam = standing_robot(UnseenPruning(2), self.FIRST, self.AGAIN)
+        assert slam.track(B).misses == 1
+        slam.update(self.AGAIN)
+        assert set(slam.landmark_ids()) == {A}
+
+    def test_what_is_out_of_view_is_not_missed(self) -> None:
+        slam = standing_robot(UnseenPruning(1), self.FIRST)
+        slam.predict(Odometry(0.0, 0.0, math.radians(-80.0)))
+        slam.update([see(0.87, 4.92, A)])
+        assert set(slam.landmark_ids()) == {A, B}
+
+    def test_the_edge_of_the_view_proves_nothing(self) -> None:
+        """At 9.95 m of 10 m the landmark is in view, but only just."""
+        slam = standing_robot(
+            UnseenPruning(1), [see(5, 0, A), see(9.95, 0, B)], self.AGAIN
+        )
+        assert set(slam.landmark_ids()) == {A, B}
+
+    def test_a_silent_sensor_proves_nothing(self) -> None:
+        slam = standing_robot(UnseenPruning(1), self.FIRST, [], [])
+        assert set(slam.landmark_ids()) == {A, B}
+
+    def test_confirmed_landmarks_have_their_own_patience(self) -> None:
+        lenient = ManagerSequence(Confirmation(1), UnseenPruning(1))
+        strict = ManagerSequence(Confirmation(1), UnseenPruning(1, 2))
+        batches = (self.FIRST, self.AGAIN, self.AGAIN)
+        assert set(standing_robot(lenient, *batches).landmark_ids()) == {A, B}
+        assert set(standing_robot(strict, *batches).landmark_ids()) == {A}

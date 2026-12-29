@@ -127,6 +127,20 @@ class GaussianSlamState[S: Space]:
         self._landmarks[landmark_id] = initialization.position
         self._blocks[landmark_id] = own_block
 
+    def drop(self, landmark_id: LandmarkId) -> None:
+        """Marginalise a landmark out: delete its rows and columns. What it has
+        taught the rest of the state stays."""
+        block = self._blocks.pop(landmark_id)
+        del self._landmarks[landmark_id]
+        indices = list(range(block.start, block.stop))
+        self._covariance = Matrix(
+            np.delete(np.delete(self._covariance, indices, 0), indices, 1)
+        )
+        for lid, other in self._blocks.items():
+            if other.start >= block.stop:
+                size = len(indices)
+                self._blocks[lid] = slice(other.start - size, other.stop - size)
+
     def correct(self, delta: Vector, covariance: Matrix) -> None:
         """Retract a tangent-space correction and replace the covariance."""
         if delta.shape != (self.dim,) or covariance.shape != (self.dim, self.dim):

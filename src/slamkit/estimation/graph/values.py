@@ -78,6 +78,9 @@ class Values[S: Space]:
     def set_landmark(self, key: LandmarkKey, landmark: Point[S, WorldFrame]) -> None:
         self._landmarks[key] = landmark
 
+    def drop_landmark(self, key: LandmarkKey) -> None:
+        del self._landmarks[key]
+
     def __contains__(self, key: Key) -> bool:
         return key in self._poses or key in self._landmarks
 

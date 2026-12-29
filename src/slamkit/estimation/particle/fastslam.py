@@ -18,6 +18,7 @@ from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import SlamEstimate, SlamEstimator
+from slamkit.estimation.management.base import KeepEverything, MapManager
 from slamkit.estimation.particle.particle import Particle
 from slamkit.estimation.particle.proposal import MotionProposal, PoseProposal
 from slamkit.estimation.particle.resampling import Resampler, SystematicResampler
@@ -34,11 +35,12 @@ __all__ = [
 
 class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
     """FastSLAM, composed from a motion model, a data associator, a pose
-    proposal, a resampler and a landmark initializer.
+    proposal, a resampler, a landmark initializer and a map manager.
 
     The default ``MotionProposal`` gives FastSLAM 1.0; pass
-    ``ObservationProposal()`` for FastSLAM 2.0. Resampling happens only when the effective sample size drops below
-    ``resample_threshold · num_particles``, which limits particle depletion.
+    ``ObservationProposal()`` for FastSLAM 2.0. Resampling happens only when
+    the effective sample size drops below ``resample_threshold · num_particles``,
+    which limits particle depletion.
     """
 
     def __init__(
@@ -52,6 +54,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
         initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
         proposal: PoseProposal | None = None,
         initializer: LandmarkInitializer | None = None,
+        map_manager: MapManager | None = None,
     ) -> None:
         if num_particles < 1:
             raise ValueError("num_particles must be at least 1")
@@ -68,8 +71,14 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
             if initial_pose is not None
             else motion_model.geometry.identity()
         )
+        self._map_manager = map_manager if map_manager is not None else KeepEverything()
         self._particles = [
-            Particle(pose, initializer=initializer) for _ in range(num_particles)
+            Particle(
+                pose,
+                initializer=initializer,
+                provisional=self._map_manager.starts_provisional,
+            )
+            for _ in range(num_particles)
         ]
 
     @property
@@ -92,6 +101,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
     def update(self, observations: Sequence[Observation[S]]) -> None:
         for particle in self._particles:
             self._proposal.update(particle, observations, self._associator, self._rng)
+            self._map_manager.manage(particle, observations)
         if not observations:
             return
         self._normalize()
@@ -111,6 +121,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
             pose=best.pose,
             landmarks={lid: belief.mean for lid, belief in best.landmarks.items()},
             pose_covariance=Matrix(covariance),
+            provisional=best.provisional_landmarks,
         )
 
     # ── Helpers ───────────────────────────────────────────────────────────────
