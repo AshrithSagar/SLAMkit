@@ -3,7 +3,7 @@ Sensors
 =======
 A sensor = a measurement model + where it is mounted + what it can see.
 
-``PointSensor[M]`` performs the frame bookkeeping for *any* point measurement
+``PointSensor[S, M]`` performs the frame bookkeeping for *any* point measurement
 model: it moves the landmark from world to body to sensor frame, applies the
 model, and chains the Jacobians through both rigid transforms. Mounting a
 sensor off-centre is just a non-identity ``extrinsic``; nothing else changes.
@@ -97,7 +97,7 @@ class Sensor[S: Space](ABC):
 
 
 class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
-    """A sensor that observes point landmarks through a ``PointMeasurementModel[M]``."""
+    """A sensor that observes point landmarks through a ``PointMeasurementModel[S, M]``."""
 
     def __init__(
         self,
@@ -230,7 +230,7 @@ class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
 
 
 class PointObservation[S: Space, M: Measurement[Any]](Observation[S]):
-    """A reading ``M`` from a ``PointSensor[M]``; the two stay paired, so the
+    """A reading ``M`` from a ``PointSensor[S, M]``; the two stay paired, so the
     measurement type can never be confused with another sensor's."""
 
     __slots__ = ("_measurement", "_sensor", "_tag")

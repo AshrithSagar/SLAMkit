@@ -20,7 +20,7 @@ __all__ = [
 
 
 class Control(ABC):
-    """Marker base for control inputs; ``MotionModel[C]`` is bound to it."""
+    """Marker base for control inputs; ``MotionModel[S, C]`` is bound to it."""
 
     __slots__ = ()
 
