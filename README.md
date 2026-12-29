@@ -33,8 +33,8 @@ Each layer depends only on the layers above it in this table:
 | `motion`                               | How the robot moves                                   | `MotionModel[S, C]`, `OdometryMotionModel`, `OdometryMotionModel3`, `UnicycleMotionModel`                                            |
 | `association`                          | Which landmark was seen                               | `DataAssociator`, `AssociationContext`, `KnownCorrespondence`, `NearestNeighbor`, `JointCompatibility`                               |
 | `initialization`                       | When and where new landmarks enter the map            | `LandmarkInitializer`, `SingleShotInitializer`, `TriangulatingInitializer`, `FallbackInitializer`                                    |
-| `estimation`                           | **The only thing that differs between SLAM variants** | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `GaussianSlam` + `Linearizer`, `FastSlam` + `PoseProposal`, `GraphSlam`                |
-| `simulation`, `pipeline`, `evaluation` | Datasets, running, scoring                            | `Simulator`, `SlamRunner`, `Evaluator`                                                                                               |
+| `estimation`                           | **The only thing that differs between SLAM variants** | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `MapManager`, `PriorMap`, `GaussianSlam` + `Linearizer`, `FastSlam` + `PoseProposal`, `GraphSlam` |
+| `simulation`, `pipeline`, `evaluation` | Datasets, running, scoring                            | `Simulator`, `SlamRunner`, `Evaluator`, `Benchmark`                                                                                  |
 
 ### Composability
 
@@ -46,6 +46,8 @@ Each layer depends only on the layers above it in this table:
 - **Observations hide their measurement type.** `Observation` exposes `residual`, `linearize`, `initialize_landmark` (the inverse model, or `None` for a bearing) and `ray`. That lets an estimator consume a lidar, a stereo rig and a bearing-only camera in one batch without `Any`.
 - **Association is backend-agnostic.** Associators see only an `AssociationContext`: two primitives (`linearize` a pairing, and the joint `covariance` of the pose and some landmarks) from which single _and joint_ innovations are derived once. EKF answers them from its joint covariance, a FastSLAM particle from its per-landmark EKFs, and GraphSLAM from its marginals, so JCBB works with every backend.
 - **`MapHypothesis` captures single versus multi-hypothesis SLAM.** The associate-then-apply loop, and buffering sightings of landmarks that cannot be initialised yet, are written once. EKF and GraphSLAM each _are_ one hypothesis, and in FastSLAM each particle is one.
+- **What stays in the map is a strategy too.** A `MapManager` merges duplicates, confirms landmarks that were seen often enough and removes those that are missed in plain view. It works on any `MapHypothesis`, and each backend merges in its own exact way: a Kalman update, re-keyed factors, or a product of Gaussians. See [decision 6](docs/decisions/0006-map-managers-judge-a-hypothesis.md).
+- **Any estimator can start from a known map.** Pass a `PriorMap` of surveyed landmarks as `prior_map`.
 - **Landmark initialisation is its own strategy.** Range-bearing readings initialise immediately; bearing-only readings wait for parallax and are triangulated. GraphSLAM then adds a factor for _every_ buffered sighting, at the pose it was made from (the typed `anchor` of `MapHypothesis[S, A]`).
 - **Variants differ in one decision each.** EKF vs UKF is the `Linearizer` (analytic Jacobians vs unscented statistical regression, fed to the same Kalman equations). FastSLAM 1.0 vs 2.0 is the `PoseProposal` (motion model vs observation-conditioned).
 
@@ -63,6 +65,7 @@ Each layer depends only on the layers above it in this table:
 | a point sensor            | `PointMeasurementModel[S, M]` (`project`, `project_jacobian`, `direction`), or `InvertiblePointMeasurementModel[S, M]` (plus `unproject`, `unproject_jacobian`), and a `Measurement` type | every estimator, association, initialisation, simulation         |
 | a motion model            | `MotionModel[S, C]`: `increment`, `increment_covariance`                                                                                                                                  | every estimator, simulation                                      |
 | an associator             | `DataAssociator.associate` against an `AssociationContext`                                                                                                                                | every estimator                                                  |
+| a map manager             | `MapManager.manage` on a `MapHypothesis`                                                                                                                                                  | every estimator                                                  |
 | a landmark initialiser    | `LandmarkInitializer.initialize` over a landmark's sightings                                                                                                                              | every estimator                                                  |
 | a Gaussian-filter variant | `Linearizer` (e.g. iterated EKF, cubature)                                                                                                                                                | `GaussianSlam`, everything around it                             |
 | a particle-filter variant | `PoseProposal`, `Resampler`                                                                                                                                                               | `FastSlam`, everything around it                                 |
@@ -80,14 +83,18 @@ Check new Jacobians with `NumericalJacobian`; the tests do this for every analyt
 ```sh
 uv sync --all-groups
 uv run python examples/compare_estimators.py      # 2D: 5 estimators × known / NN / JCBB / bearing-only
-uv run python examples/compare_estimators_3d.py   # 3D: 5 estimators × lidar / direction-only camera
+uv run python examples/compare_estimators_3d.py   # 3D: 5 estimators × lidar / NN / direction-only camera
+uv run python examples/benchmark.py --seeds 0-9   # mean and spread over seeds; see --help
 ```
+
+One seed says little about which estimator is better. [Results for ten](docs/results/data-association.md).
 
 ## Known limitations
 
 - **Bearing-only filtering is geometry-sensitive.** Filters keep no past poses, so a triangulated landmark enters the map treated as independent of the current pose. Its uncertainty is conservatively inflated by the uncertainty of the poses it was triangulated from. GraphSLAM keeps those poses and is markedly more robust. Inverse-depth parametrisation or stochastic cloning would close the gap.
-- **FastSLAM with unknown correspondence over-creates landmarks.** Particles gate at a known pose, so gates are tight.
-- **GraphSLAM with unknown correspondence creates duplicate landmarks.** It associates against marginals of an un-optimised graph between optimisations.
+- **FastSLAM closes loops poorly without known correspondence.** The number of landmarks comes out right, but only because old landmarks are pruned once their duplicates have replaced them. The trajectory is no better than with the duplicates. See the [results](docs/results/data-association.md).
+- **Filters stay over-confident after a wrong match.** No map manager can undo one. The benchmark reports the pose NEES, which shows it. EKF and UKF are also over-confident in 3D when rotation noise is high; GraphSLAM is not.
+- **GraphSLAM with unknown correspondence needs an `interim_optimizer`** if `optimize_every` is above 1. Otherwise it associates against a stale pose and creates duplicates.
 - **Delayed initialisation needs landmark tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped.
 
 ## License
