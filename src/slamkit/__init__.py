@@ -14,6 +14,7 @@ Subpackages, in dependency order:
 * ``initialization`` -- when and where new landmarks enter the map
 * ``estimation``     -- SLAM backends: EKF/UKF, FastSLAM 1.0/2.0, GraphSLAM
 * ``simulation``, ``pipeline``, ``evaluation`` -- data, running, scoring
+* ``visualization``  -- figures and films of runs; rendering needs the ``viz`` extra
 """
 # src/slamkit/__init__.py
 
