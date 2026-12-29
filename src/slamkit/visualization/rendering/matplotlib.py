@@ -288,7 +288,7 @@ class _PanelDrawer(PanelVisitor[None]):
             element.paint(painter)
         floor = view.floor(extent)
         if floor is None:
-            shown = view.project(extent.corners())
+            shown = view.project(scene.outline())
             axes.grid(True, color=self._theme.grid, linewidth=0.8)
             for axis in (axes.xaxis, axes.yaxis):
                 axis.set_major_locator(MaxNLocator(5))
@@ -296,7 +296,7 @@ class _PanelDrawer(PanelVisitor[None]):
         else:
             corners = [Matrix(tick.position[None, :]) for tick in floor.ticks]
             shown = view.project(
-                Matrix(np.concatenate([*floor.lines, *corners, extent.corners()]))
+                Matrix(np.concatenate([*floor.lines, *corners, scene.outline()]))
             )
             axes.set_axis_off()
         page = Bounds.around([shown]).padded(self._MARGIN)

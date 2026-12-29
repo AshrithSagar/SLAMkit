@@ -11,7 +11,9 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 
-from slamkit.core.arrays import Vector
+import numpy as np
+
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.spaces import Space
 from slamkit.visualization.bounds import Bounds
 from slamkit.visualization.elements import LegendKey, SceneElement
@@ -82,6 +84,15 @@ class Scene[S: Space](Panel):
         if self.bounds is not None:
             return self.bounds
         return Bounds.around(element.coordinates() for element in self.elements)
+
+    def outline(self) -> Matrix:
+        """Points that a page showing the whole scene has to contain. Fixed bounds
+        count in full. Otherwise only what is there does: from the side, the corners
+        of a box around it would lie far outside."""
+        if self.bounds is not None:
+            return self.bounds.corners()
+        filled = [element.coordinates() for element in self.elements]
+        return Matrix(np.concatenate([rows for rows in filled if rows.shape[0] > 0]))
 
     @staticmethod
     def aligned[T: Space](scenes: Iterable[Scene[T]]) -> tuple[Scene[T], ...]:

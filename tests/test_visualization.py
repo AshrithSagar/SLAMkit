@@ -153,6 +153,13 @@ class TestViews:
         view: View[Planar] = TopView()
         assert view.floor(Bounds(Vector([0.0, 0.0]), Vector([1.0, 1.0]))) is None
 
+    def test_a_page_is_no_larger_than_its_scene(self) -> None:
+        ends = (Point3[WorldFrame](0.0, 0.0, 0.0), Point3[WorldFrame](4.0, 4.0, 4.0))
+        scene = Scene((Path(Role.TRUTH, ends),), OrbitView())
+        assert scene.outline().shape == (2, 3)
+        fixed = Scene(scene.elements, scene.view, bounds=scene.extent)
+        assert fixed.outline().shape == (8, 3)
+
     def test_bounds(self) -> None:
         bounds = Bounds.around([Matrix([[0.0, 1.0]]), Matrix([[4.0, -1.0]])])
         assert bounds.size.tolist() == [4.0, 2.0]
