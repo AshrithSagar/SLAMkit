@@ -55,7 +55,8 @@ def ekf(plane: Dataset[Planar, Odometry]) -> Recording[Planar]:
 
 def test_plotting_libraries_are_not_imported() -> None:
     code = (
-        "import sys, slamkit, slamkit.visualization\n"
+        "import sys, slamkit, slamkit.visualization, slamkit.visualization.figures, "
+        "slamkit.visualization.rendering\n"
         "print({'matplotlib', 'plotly', 'PIL'} & set(sys.modules))"
     )
     result = subprocess.run(

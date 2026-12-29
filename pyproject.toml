@@ -11,6 +11,10 @@ dependencies = ["numpy>=2.5.5", "rich>=15.0.0", "typingkit"]
 sparse = [
     "scipy>=1.18",
 ]
+viz = [
+    "matplotlib>=3.11.2",
+    "pillow>=13.0.0",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14.0"]
