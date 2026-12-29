@@ -106,8 +106,9 @@ class Circuit:
 class Drive:
     """One lap in the plane, recorded with every estimator (each only when asked).
 
-    The seed is a typical one. Over the first twelve, the EKF's average NEES on this
-    course runs from 1.6 to 9.8, with a median of 3.0. This one has 3.5.
+    The seed was picked for a clear picture: dead reckoning drifts visibly, and the
+    EKF corrects it. Not every seed does that. ``docs/guides/visualization.md`` says
+    what the first twelve look like.
     """
 
     SEED = 2

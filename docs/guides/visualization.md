@@ -18,6 +18,16 @@ Every picture on this page comes from one command, which takes about three minut
 uv run --extra viz python examples/visualize.py --out docs/assets
 ```
 
+**The 2D pictures show one hand-picked run.** All of them use seed 2, chosen from seeds 0 to 11 because it makes a clear picture: dead reckoning drifts far, and the EKF corrects most of it. The errors below are position RMSE over the whole path.
+
+|                    | Seed 2 | Median of 12 | Range of 12    |
+| ------------------ | ------ | ------------ | -------------- |
+| Dead reckoning     | 2.69 m | 1.66 m       | 0.86 to 3.75 m |
+| EKF-SLAM           | 1.04 m | 0.98 m       | 0.42 to 2.21 m |
+| Average NEES (EKF) | 3.5    | 3.0          | 1.6 to 9.8     |
+
+On 4 of the 12 seeds (3, 5, 10 and 11) the EKF's path was worse than dead reckoning, on seed 5 only slightly. On seed 1 the two were level. We surveyed only the EKF, so these pictures don't rank the estimators.
+
 ## From a run to a picture
 
 Record a run, describe a figure, render it:
@@ -89,7 +99,7 @@ For a particle filter, uncertainty is disagreement. Each blue dot is one particl
 
 ![Pose errors and NEES of an EKF and a UKF](../assets/consistency-light.png)
 
-One run proves little. On this course the EKF's average NEES ranges from 1.6 to 9.8 over twelve seeds, and the higher values mean it was overconfident.
+This run looks healthy. Others on the same course don't: the average NEES reaches 9.8 on seed 3, which means the EKF was far too sure of itself. See the survey at the top of this page.
 
 ### Space
 
