@@ -32,7 +32,7 @@ from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, SlamEstimator, UkfS
 from slamkit.estimation.graph import LevenbergMarquardt
 from slamkit.estimation.graph.sparse import SparseSolver
 from slamkit.estimation.particle import ObservationProposal
-from slamkit.evaluation import Evaluator
+from slamkit.evaluation import BestFit, Evaluator, SharedStart
 from slamkit.geometry import Pose
 from slamkit.motion import UnicycleMotionModel, VelocityCommand
 from slamkit.pipeline import SlamRunner
@@ -87,6 +87,21 @@ class RunMrclam:
         )
         parser.add_argument("--range-std", type=float, default=0.15, help="metres")
         parser.add_argument("--bearing-std", type=float, default=0.05, help="radians")
+        parser.add_argument(
+            "--command-delay", type=float, default=0.0, help="seconds; try 0.2"
+        )
+        parser.add_argument("--linear-scale", type=float, default=1.0)
+        parser.add_argument("--angular-scale", type=float, default=1.0)
+        parser.add_argument(
+            "--dataset-1",
+            action="store_true",
+            help="put right the two landmark labels exchanged in the first recording",
+        )
+        parser.add_argument(
+            "--align",
+            action="store_true",
+            help="lay the estimate over the ground truth before scoring it",
+        )
         parser.add_argument("--linear-noise", type=float, default=0.05)
         parser.add_argument("--angular-noise", type=float, default=0.05)
         self._arguments = parser.parse_args()
@@ -102,6 +117,10 @@ class RunMrclam:
             bearing_std=arguments.bearing_std,
             tag_observations=known,
             duration=arguments.duration or None,
+            command_delay=arguments.command_delay,
+            corrections=(
+                MrclamLoader.DATASET_1_CORRECTIONS if arguments.dataset_1 else None
+            ),
         ).load()
         truth = dataset.ground_truth
         assert truth is not None
@@ -109,7 +128,12 @@ class RunMrclam:
         print(f"{len(dataset)} steps, {sightings} landmark sightings")
 
         estimator = self.ESTIMATORS[arguments.estimator](
-            UnicycleMotionModel(arguments.linear_noise, arguments.angular_noise),
+            UnicycleMotionModel(
+                arguments.linear_noise,
+                arguments.angular_noise,
+                linear_scale=arguments.linear_scale,
+                angular_scale=arguments.angular_scale,
+            ),
             self.ASSOCIATORS[arguments.association](),
             dataset.initial_pose,
         )
@@ -121,7 +145,10 @@ class RunMrclam:
                 estimates=(*result.estimates[:-1], estimator.estimate()),
                 trajectory=tuple(estimator.trajectory()),
             )
-        evaluator = Evaluator(match_radius=None if known else 1.0)
+        evaluator = Evaluator(
+            match_radius=None if known else 1.0,
+            alignment=BestFit() if arguments.align else SharedStart(),
+        )
         print(f"{arguments.estimator} in {result.elapsed_seconds:.1f} s")
         print(evaluator.evaluate(result, truth))
         heading = math.degrees(result.final.pose.angle_to(truth.trajectory[-1]))

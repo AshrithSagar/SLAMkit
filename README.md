@@ -123,7 +123,7 @@ Around them: range-bearing, Cartesian and direction sensors; odometry and unicyc
 - **FastSLAM is weak without known landmark identities.** The number of landmarks comes out right, but the trajectory does not improve, and FastSLAM 1.0 puts fewer true landmarks in the right place than without the clean-up.
 - **The UKF diverged** on one of ten benchmark seeds without known identities.
 - **Filters are often too sure of themselves:** after a wrong match, which no estimator here can undo, and with a bearing-only camera when the noise is high.
-- **No real robot logs yet.** Published [pose graphs](docs/results/pose-graphs.md) work; the MRCLAM reader is tested on small hand-made files only.
+- **Little real data yet.** Published [pose graphs](docs/results/pose-graphs.md) and one [MRCLAM recording](docs/results/mrclam.md), with known landmark identities. The filters are far too sure of themselves there.
 - **Pure Python, and point landmarks only.**
 
 The numbers are in the [results](docs/results/index.md), the full list and what may come next in the [roadmap](docs/roadmap.md).

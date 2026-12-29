@@ -1,6 +1,6 @@
 # Running on real datasets
 
-SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The g2o reader has been run on [published graphs](../results/pose-graphs.md). The MRCLAM reader is tested on small hand-made files only.
+SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The g2o reader has been run on [published graphs](../results/pose-graphs.md). The MRCLAM reader has been run on the [first recording](../results/mrclam.md).
 
 ```sh
 uv sync --all-groups --extra sparse
@@ -13,7 +13,7 @@ The `sparse` extra is SciPy, for the sparse solver.
 Five wheeled robots in a room with 15 barcoded landmarks, with motion-capture ground truth.
 
 - Description: <https://asrl.utias.utoronto.ca/datasets/mrclam/>
-- Files: that page links to `ftp://asrl3.utias.utoronto.ca/MRCLAM/`. Many browsers no longer open FTP links; `wget` does.
+- Files: that page links to `ftp://asrl3.utias.utoronto.ca/MRCLAM/`. Many browsers no longer open FTP links. On a Mac, _Go > Connect to Server_ in the Finder does. You need `MRCLAM1.zip` to `MRCLAM9.zip`; the images are not used.
 
 Unpack one recording, for example into `data/mrclam/`: git ignores `data/`. The directory you pass must hold `Barcodes.dat`, `Landmark_Groundtruth.dat` and `Robot1_Odometry.dat`, `Robot1_Measurement.dat`, `Robot1_Groundtruth.dat` (or the same for another robot).
 
@@ -24,6 +24,14 @@ uv run --extra sparse python examples/run_mrclam.py PATH --duration 0   # the wh
 ```
 
 By default only the first 120 seconds are run, at steps of 0.1 s. The noise options (`--range-std`, `--bearing-std`, `--linear-noise`, `--angular-noise`) are starting points, not values from the dataset; tune them.
+
+Three things to know about the real logs, all measured on the first recording:
+
+- **The robots move about 0.2 s after the logged command,** and only by about nine tenths of it. The odometry files hold commands, not measurements. `--command-delay 0.2 --linear-scale 0.91 --angular-scale 0.92` allows for that.
+- **Landmarks 11 and 17 are exchanged in the first recording.** `--dataset-1` puts the ground truth right. Without it, the map looks metres wrong although it is not. The other recordings have not been checked.
+- **Score with `--align` too.** A robot that turns before it has a map gets its heading slightly wrong, and then the whole map is turned.
+
+`examples/benchmark_mrclam.py PATH` runs all five robots and calibrates each on the other four.
 
 Cite: Leung, Halpern, Barfoot and Liu, "The UTIAS multi-robot cooperative localization and mapping dataset", *IJRR* 30(8), 2011.
 
