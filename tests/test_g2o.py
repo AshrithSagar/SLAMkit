@@ -104,6 +104,25 @@ class TestReading:
         priors = [f for f in pose_graph.graph if isinstance(f, PosePriorFactor)]
         assert [f.keys for f in priors] == [(PoseKey(0),)]
 
+    @pytest.mark.parametrize(
+        ("fixed_std", "moved"), [(1e-3, 0.1 / 3.0), (1e-5, 0.1 * 1e-4)]
+    )
+    def test_fixed_vertices_yield_to_an_edge_as_precise_as_they_are(
+        self, tmp_path: Path, fixed_std: float, moved: float
+    ) -> None:
+        """Two vertices are fixed 1 m apart, and an edge of 1 mm says 1.1 m. All
+        three are springs, and share the 0.1 m between them."""
+        path = tmp_path / "pair.g2o"
+        path.write_text(
+            "VERTEX_SE2 0 0 0 0\nVERTEX_SE2 1 1 0 0\nFIX 0 1\n"
+            f"EDGE_SE2 0 1 1.1 0 0 {upper(np.diag([1e6, 1e6, 1e6]))}\n"
+        )
+        pose_graph = G2oFile(PlanarG2oFormat(), fixed_std).read(path)
+        result = LevenbergMarquardt().optimize(pose_graph.graph, pose_graph.values)
+        first, second = (SE2.of(result.values[PoseKey(i)]) for i in (0, 1))
+        assert -first.x == pytest.approx(moved, rel=1e-3)
+        assert second.x - 1.0 == pytest.approx(moved, rel=1e-3)
+
 
 class TestErrorConvention:
     """``factor.error`` must agree, to first order, with g2o's own ``½ eᵀ Ω e``."""

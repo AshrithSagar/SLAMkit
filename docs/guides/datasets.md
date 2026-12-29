@@ -59,6 +59,8 @@ uv run --extra sparse python examples/optimize_g2o.py PATH --output optimized.g2
 
 Only `VERTEX_SE2`, `EDGE_SE2`, `VERTEX_SE3:QUAT`, `EDGE_SE3:QUAT` and `FIX` are read; anything else is an error, so that no constraint is silently lost. The files in the collection's TORO format are not g2o and are not read.
 
+`FIX` becomes a prior with a standard deviation of 1 mm and 1 mrad, so a fixed vertex is held firmly but not rigidly. That only shows in files that fix several vertices, if edges about as precise as this disagree with them. `G2oFile(format, fixed_std=1e-5)` holds them tighter.
+
 The reported error is in SLAMkit's convention. It is close to half of g2o's χ², but not equal to it: see [decision 4](../decisions/0004-g2o-edges-are-between-factors.md).
 
 Expect about a minute for a few thousand poses. Nearly all of it is spent building the factors' Jacobians in Python, not solving.

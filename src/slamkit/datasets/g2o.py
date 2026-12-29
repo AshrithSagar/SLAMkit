@@ -147,8 +147,13 @@ class G2oFile[S: Space]:
 
     The format has no prior: ``FIX`` says which vertices stay put (the lowest id
     if there is none). Here that is a tight ``PosePriorFactor`` of standard
-    deviation ``fixed_std`` at the vertex's initial value, and writing turns
-    priors back into ``FIX``.
+    deviation ``fixed_std`` (metres and radians) at the vertex's initial value, and
+    writing turns priors back into ``FIX``.
+
+    So a fixed vertex is held firmly, not rigidly as in g2o. With one of them that
+    makes no difference: nothing else says where the graph is. With several, edges
+    that disagree with them can move them, and do so visibly once they are about as
+    precise as ``fixed_std``. Choose it well below the precision of the edges.
     """
 
     def __init__(self, format: G2oFormat[S], fixed_std: float = 1e-3) -> None:
