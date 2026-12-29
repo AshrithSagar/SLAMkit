@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from slamkit.core import BodyFrame, Planar, Spatial, Vector, WorldFrame
-from slamkit.geometry import SE2, SE3, NumericalJacobian, Point2, Point3, Pose
+from slamkit.geometry import SE2, SE3, NumericalJacobian, Point, Point2, Point3, Pose
 from slamkit.initialization import (
     FallbackInitializer,
     LandmarkPlacement,
@@ -195,6 +195,74 @@ def test_single_shot_depends_on_the_newest_pose_only() -> None:
     earlier, newest = placement.wrt_poses
     assert not np.any(earlier)
     assert np.any(newest)
+
+
+def look_from_both_sides(
+    space: type[Planar | Spatial],
+    offset: float,
+    rng: np.random.Generator,
+    *others: tuple[float, float],
+) -> tuple[Point[Any, WorldFrame], list[Sighting[Any, None]]]:
+    """Noisy readings of a landmark almost on the line between two viewpoints: the
+    rays meet nearly head-on, and leave open where on that line it is. ``others`` are
+    further viewpoints."""
+    sensor: PointSensor[Any, Any]
+    landmark: Point[Any, WorldFrame]
+    poses: list[Pose[Any, WorldFrame, BodyFrame]]
+    viewpoints = ((0.0, 0.0), (8.0, 0.0), *others)
+    if space is Planar:
+        sensor = PointSensor("cam", BearingModel(math.radians(1.0)))
+        landmark = Point2[WorldFrame](4.0, offset)
+        poses = [SE2[WorldFrame, BodyFrame](x, y, 0.0) for x, y in viewpoints]
+    else:
+        sensor = PointSensor("cam", DirectionModel(math.radians(1.0)))
+        landmark = Point3[WorldFrame](4.0, offset, 0.0)
+        poses = [SE3[WorldFrame, BodyFrame](x, y, 0.0) for x, y in viewpoints]
+    sightings: list[Sighting[Any, None]] = []
+    for pose in poses:
+        reading = sensor.observe(pose, landmark, None, rng)
+        assert reading is not None
+        sightings.append(Sighting(pose, reading, None))
+    return landmark, sightings
+
+
+@pytest.mark.parametrize("space", [Planar, Spatial])
+class TestOpposedRays:
+    @pytest.mark.parametrize("offset", [0.03, 0.1, 0.3])
+    def test_count_as_no_parallax(
+        self, space: type[Planar | Spatial], offset: float
+    ) -> None:
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            _, sightings = look_from_both_sides(space, offset, rng)
+            assert TriangulatingInitializer().initialize(sightings) is None
+
+    @pytest.mark.parametrize("offset", [0.03, 0.1, 0.3])
+    def test_are_refused_after_refinement_too(
+        self, space: type[Planar | Spatial], offset: float
+    ) -> None:
+        """Without the parallax test, the refinement alone has to notice."""
+        initializer = TriangulatingInitializer(min_parallax=0.0)
+        rng = np.random.default_rng(1)
+        for _ in range(100):
+            landmark, sightings = look_from_both_sides(space, offset, rng)
+            placement = initializer.initialize(sightings)
+            if placement is None:
+                continue
+            assert placement.position.distance_to(landmark) < 2.0
+            for sighting in sightings:
+                ray = sighting.observation.ray(sighting.pose)
+                assert ray.depth_of(placement.position) > 0.0
+
+    def test_are_no_obstacle_beside_a_view_from_the_side(
+        self, space: type[Planar | Spatial]
+    ) -> None:
+        landmark, sightings = look_from_both_sides(
+            space, 0.1, np.random.default_rng(2), (4.0, -3.0)
+        )
+        placement = TriangulatingInitializer().initialize(sightings)
+        assert placement is not None
+        assert placement.position.distance_to(landmark) < 0.5
 
 
 class TestFallback:
