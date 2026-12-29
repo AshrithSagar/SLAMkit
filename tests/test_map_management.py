@@ -11,6 +11,7 @@ import pytest
 from slamkit.association import (
     DataAssociator,
     KnownCorrespondence,
+    Matched,
     NearestNeighbor,
 )
 from slamkit.core import (
@@ -42,11 +43,16 @@ from slamkit.estimation.graph import (
     LandmarkPriorFactor,
 )
 from slamkit.estimation.particle import (
+    LateMotionProposal,
+    MotionProposal,
     ObservationProposal,
+    OwnUncertainty,
     Particle,
+    PoseProposal,
+    SharedDrift,
 )
 from slamkit.estimation.tracks import LandmarkTracks
-from slamkit.geometry import SE3, Point, Point2, Point3, Pose
+from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
 from slamkit.motion import (
     Control,
     MotionModel,
@@ -511,3 +517,43 @@ class TestUnseenPruning:
         batches = (self.FIRST, self.AGAIN, self.AGAIN)
         assert set(standing_robot(lenient, *batches).landmark_ids()) == {A, B}
         assert set(standing_robot(strict, *batches).landmark_ids()) == {A}
+
+
+class TestLateMotionProposal:
+    """Odometry is off by 30 cm, and the sensor is far more precise than that."""
+
+    def associate(self, proposal: PoseProposal) -> int:
+        model = OdometryMotionModel(translation_noise=0.3)
+        rng = np.random.default_rng(0)
+        associator = NearestNeighbor()
+        matched = 0
+        for _ in range(50):
+            particle = Particle(SE2[WorldFrame, BodyFrame].identity())
+            particle.adopt(surveyed(PLANE, 0.01, A))
+            proposal.predict(particle, model, Odometry(1.0, 0.0, 0.0), rng)
+            true = SE2[WorldFrame, BodyFrame](1.3, 0.0, 0.0)
+            reading = PLANE.sensor.observe(true, PLANE.landmark, None, rng)
+            assert reading is not None
+            proposal.update(particle, [reading], associator, rng)
+            matched += set(particle.landmark_ids()) == {A}
+            assert not np.any(particle.pose_covariance)
+        return matched
+
+    def test_gates_allow_for_the_motion_noise(self) -> None:
+        assert self.associate(LateMotionProposal()) == 50
+        assert self.associate(MotionProposal()) < 45
+
+
+def test_shared_drift_widens_the_gates_by_the_spread_of_the_particles() -> None:
+    """Two equally likely poses, 2 m apart along x: a variance of 1 m² each way."""
+    particles = [Particle(SE2[WorldFrame, BodyFrame](x, 0.0, 0.0)) for x in (-1.0, 1.0)]
+    for particle in particles:
+        particle.adopt(surveyed(PLANE, 0.1, A))
+    # Seen from the first particle, the landmark is 1.5 m further along x than it is.
+    reading = see(6.5, 5.0, A)
+    weights = Vector([0.5, 0.5])
+    strict = OwnUncertainty().associator(NearestNeighbor(), particles, weights)
+    lenient = SharedDrift().associator(NearestNeighbor(), particles, weights)
+    assert strict.associate([reading], particles[0]) != [Matched(A)]
+    assert lenient.associate([reading], particles[0]) == [Matched(A)]
+    assert not np.any(particles[0].pose_covariance)

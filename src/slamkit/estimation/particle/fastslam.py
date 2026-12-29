@@ -20,6 +20,7 @@ from slamkit.core.spaces import Space
 from slamkit.estimation.belief import PriorMap
 from slamkit.estimation.estimator import SlamEstimate, SlamEstimator
 from slamkit.estimation.management.base import KeepEverything, MapManager
+from slamkit.estimation.particle.gating import OwnUncertainty, ParticleGating
 from slamkit.estimation.particle.particle import Particle
 from slamkit.estimation.particle.proposal import MotionProposal, PoseProposal
 from slamkit.estimation.particle.resampling import Resampler, SystematicResampler
@@ -39,7 +40,9 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
     proposal, a resampler, a landmark initializer and a map manager.
 
     The default ``MotionProposal`` gives FastSLAM 1.0; pass
-    ``ObservationProposal()`` for FastSLAM 2.0. Resampling happens only when
+    ``ObservationProposal()`` for FastSLAM 2.0. Without known correspondence,
+    prefer ``LateMotionProposal`` over the default, and ``SharedDrift`` gating if
+    particles are few. Resampling happens only when
     the effective sample size drops below ``resample_threshold · num_particles``,
     which limits particle depletion.
     """
@@ -57,6 +60,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
         initializer: LandmarkInitializer | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
+        gating: ParticleGating | None = None,
     ) -> None:
         if num_particles < 1:
             raise ValueError("num_particles must be at least 1")
@@ -67,6 +71,7 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
         self._rng = rng
         self._resampler = resampler if resampler is not None else SystematicResampler()
         self._resample_threshold = resample_threshold
+        self._gating = gating if gating is not None else OwnUncertainty()
         self._proposal = proposal if proposal is not None else MotionProposal()
         pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
@@ -104,8 +109,11 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
             self._proposal.predict(particle, self._motion_model, control, self._rng)
 
     def update(self, observations: Sequence[Observation[S]]) -> None:
+        associator = self._gating.associator(
+            self._associator, self._particles, self.weights()
+        )
         for particle in self._particles:
-            self._proposal.update(particle, observations, self._associator, self._rng)
+            self._proposal.update(particle, observations, associator, self._rng)
             self._map_manager.manage(particle, observations)
         if not observations:
             return
