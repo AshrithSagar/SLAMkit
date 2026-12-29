@@ -82,6 +82,27 @@ class TestRangeBearingElevation:
         b = RangeBearingElevation(1.0, -math.pi + 0.01, 0.1)
         assert np.allclose(a.ominus(b), [0.0, -0.02, 0.1])
 
+    @pytest.mark.parametrize("elevation", [1.5, 1.7, -1.7, math.pi, 4.0, -4.6, 6.5])
+    def test_elevation_folds_over_the_poles(self, elevation: float) -> None:
+        """Past a pole the reading is put another way, but is of the same point."""
+        reading = RangeBearingElevation(2.0, 0.4, elevation)
+        horizontal = 2.0 * math.cos(elevation)
+        point = RangeBearingElevationModel(0.1, 0.1, 0.1).unproject(reading)
+        assert abs(reading.elevation) <= math.pi / 2
+        assert np.allclose(
+            point.to_vector(),
+            [
+                horizontal * math.cos(0.4),
+                horizontal * math.sin(0.4),
+                2.0 * math.sin(elevation),
+            ],
+        )
+
+    def test_noise_over_the_pole_gives_what_the_sensor_would_read_there(self) -> None:
+        model = RangeBearingElevationModel(0.1, 0.1, 0.1)
+        pushed = RangeBearingElevation(5.0, 0.3, 1.55).oplus(Vector([0.0, 0.0, 0.05]))
+        assert np.allclose(model.project(model.unproject(pushed)).ominus(pushed), 0.0)
+
 
 @pytest.mark.parametrize("sensor", [*INVERTIBLE, CAMERA], ids=lambda s: s.name)
 class TestPointSensor:

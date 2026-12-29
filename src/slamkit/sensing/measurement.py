@@ -136,18 +136,30 @@ class Bearing(Measurement["Bearing"]):
 class RangeBearingElevation(Measurement["RangeBearingElevation"]):
     """Spherical coordinates of a point in the sensor's frame (a 3D lidar or radar
     return). The bearing is undefined straight up and down, so keep landmarks
-    away from the sensor's z axis."""
+    away from the sensor's z axis.
+
+    An elevation past straight up or down is the same direction as one short of it
+    with the bearing turned by π, and is stored as that. Noise can push a reading
+    over the pole, and without this it would be compared the long way round.
+    """
 
     range: float
     bearing: float
     """Angle in the sensor's x-y plane, from +x towards +y."""
     elevation: float
-    """Angle above that plane."""
+    """Angle above that plane, in ``[-π/2, π/2]``."""
 
     DOF: ClassVar[int] = 3
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "bearing", Angle.wrap(self.bearing))
+        bearing, elevation = self.bearing, self.elevation
+        if abs(elevation) > math.pi / 2.0:
+            elevation = Angle.wrap(elevation)
+        if abs(elevation) > math.pi / 2.0:  # over the pole, and down the far side
+            bearing += math.pi
+            elevation = math.copysign(math.pi, elevation) - elevation
+        object.__setattr__(self, "bearing", Angle.wrap(bearing))
+        object.__setattr__(self, "elevation", elevation)
 
     def to_vector(self) -> Vector:
         return Vector([self.range, self.bearing, self.elevation])
