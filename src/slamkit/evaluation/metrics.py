@@ -15,6 +15,7 @@ from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
+from slamkit.evaluation.alignment import Alignment, SharedStart
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.pipeline.dataset import GroundTruth
@@ -61,25 +62,42 @@ class EvaluationReport:
 class Evaluator:
     """Compares a ``RunResult`` with ``GroundTruth``.
 
-    No alignment is applied: every estimator here is anchored at the true
-    initial pose, so the gauge is already fixed. Landmarks are matched by id
+    Every estimator here is anchored at the true initial pose, so by default the
+    estimate is scored where it is. ``alignment`` can lay it over the truth first,
+    trajectory and landmarks with the same transform. The NEES is not aligned: the
+    covariance is that of the anchored pose.
+
+    Landmarks are matched by id
     when ids are meaningful (known correspondence); otherwise pass
     ``match_radius`` to match each estimate to its nearest unclaimed true
     landmark within that distance. Only confirmed landmarks are scored; without a
     map manager that makes the distinction, that is all of them.
     """
 
-    def __init__(self, match_radius: float | None = None) -> None:
+    def __init__(
+        self, match_radius: float | None = None, alignment: Alignment | None = None
+    ) -> None:
         self._match_radius = match_radius
+        self._alignment = alignment if alignment is not None else SharedStart()
 
     def evaluate[S: Space](
         self, result: RunResult[S], truth: GroundTruth[S]
     ) -> EvaluationReport:
+        if len(result.trajectory) != len(truth.trajectory):
+            raise ValueError(
+                f"trajectory lengths differ: {len(result.trajectory)} vs "
+                f"{len(truth.trajectory)}"
+            )
+        transform = self._alignment.transform(result.trajectory, truth.trajectory)
         position_errors, heading_errors = self._trajectory_errors(
-            result.trajectory, truth.trajectory
+            [transform @ pose for pose in result.trajectory], truth.trajectory
         )
         final = result.final.confirmed()
-        pairs = self._match_landmarks(final.landmarks, truth.landmarks)
+        landmarks = {
+            landmark_id: transform.transform(point)
+            for landmark_id, point in final.landmarks.items()
+        }
+        pairs = self._match_landmarks(landmarks, truth.landmarks)
         landmark_errors = [estimated.distance_to(true) for estimated, true in pairs]
         return EvaluationReport(
             position_rmse=self._rms(position_errors),
@@ -115,10 +133,6 @@ class Evaluator:
         estimated: Sequence[Pose[S, WorldFrame, BodyFrame]],
         true: Sequence[Pose[S, WorldFrame, BodyFrame]],
     ) -> tuple[list[float], list[float]]:
-        if len(estimated) != len(true):
-            raise ValueError(
-                f"trajectory lengths differ: {len(estimated)} vs {len(true)}"
-            )
         pairs = list(zip(estimated, true, strict=True))
         positions = [e.position.distance_to(t.position) for e, t in pairs]
         return positions, [e.angle_to(t) for e, t in pairs]

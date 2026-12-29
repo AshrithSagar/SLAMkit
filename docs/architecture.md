@@ -29,7 +29,7 @@ flowchart BT
 | `estimation`     | What differs between SLAM variants           | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `MapManager`, `PriorMap`, `GaussianSlam`, `FastSlam`, `GraphSlam`                  |
 | `pipeline`       | A run as data, and what drives it            | `Dataset`, `SlamRunner`, `RunResult`, `RunObserver`                                                                              |
 | `simulation`     | Made-up worlds with ground truth             | `LandmarkWorld`, `CircularPath`, `HelixPath`, `Simulator`                                                                        |
-| `evaluation`     | Scoring one run, or many                     | `Evaluator`, `EvaluationReport`, `Benchmark`, `BenchmarkSuite`                                                                   |
+| `evaluation`     | Scoring one run, or many                     | `Evaluator`, `Alignment`, `EvaluationReport`, `Benchmark`, `BenchmarkSuite`                                                                   |
 | `datasets`       | Recordings and pose graphs from files        | `DatasetLoader`, `MrclamLoader`, `G2oFile`                                                                                       |
 | `visualization`  | Figures and films                            | `BeliefRecorder`, `Figure`, `Theme`, `Renderer`                                                                                  |
 

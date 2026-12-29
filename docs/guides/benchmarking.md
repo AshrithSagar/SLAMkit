@@ -33,6 +33,8 @@ The whole 2D suite takes two to three minutes per seed, most of it for the scena
 | provisional            | How many more it is not sure of yet                                                                          |
 | pose NEES              | Whether the estimator knows its error; see below                                                             |
 
+By default an estimate is scored where it is, because every estimator starts at the true pose. `Evaluator(alignment=BestFit())` lays it over the truth first, and then scores its shape only. Most papers report that number.
+
 Three things to keep in mind:
 
 - **NEES has a heavy tail.** A single overconfident run can reach thousands and carry the mean with it. Write the trials to a file and look at the median too. For a consistent estimator the mean is 3 in the plane and 6 in space, the median about 2.4 and 5.3.
