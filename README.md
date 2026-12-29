@@ -32,7 +32,7 @@ Each layer depends only on the layers above it in this table:
 | `sensing`                              | What a sensor measures and how                        | `Measurement`, `PointMeasurementModel[S, M]`, `InvertiblePointMeasurementModel[S, M]`, `PointSensor[S, M]`, `Observation[S]`         |
 | `motion`                               | How the robot moves                                   | `MotionModel[S, C]`, `OdometryMotionModel`, `OdometryMotionModel3`, `UnicycleMotionModel`                                            |
 | `association`                          | Which landmark was seen                               | `DataAssociator`, `AssociationContext`, `KnownCorrespondence`, `NearestNeighbor`, `JointCompatibility`                               |
-| `initialization`                       | When and where new landmarks enter the map            | `LandmarkInitializer`, `SingleShotInitializer`, `TriangulatingInitializer`, `FallbackInitializer`                                    |
+| `initialization`                       | When and where new landmarks enter the map            | `LandmarkInitializer`, `LandmarkPlacement`, `SingleShotInitializer`, `TriangulatingInitializer`, `FallbackInitializer`               |
 | `estimation`                           | **The only thing that differs between SLAM variants** | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `MapManager`, `PriorMap`, `GaussianSlam` + `Linearizer`, `FastSlam` + `PoseProposal`, `GraphSlam` |
 | `simulation`, `pipeline`, `evaluation` | Datasets, running, scoring                            | `Simulator`, `SlamRunner`, `Evaluator`, `Benchmark`                                                                                  |
 
@@ -48,7 +48,7 @@ Each layer depends only on the layers above it in this table:
 - **`MapHypothesis` captures single versus multi-hypothesis SLAM.** The associate-then-apply loop, and buffering sightings of landmarks that cannot be initialised yet, are written once. EKF and GraphSLAM each _are_ one hypothesis, and in FastSLAM each particle is one.
 - **What stays in the map is a strategy too.** A `MapManager` merges duplicates, confirms landmarks that were seen often enough and removes those that are missed in plain view. It works on any `MapHypothesis`, and each backend merges in its own exact way: a Kalman update, re-keyed factors, or a product of Gaussians. See [decision 6](docs/decisions/0006-map-managers-judge-a-hypothesis.md).
 - **Any estimator can start from a known map.** Pass a `PriorMap` of surveyed landmarks as `prior_map`.
-- **Landmark initialisation is its own strategy.** Range-bearing readings initialise immediately; bearing-only readings wait for parallax and are triangulated. GraphSLAM then adds a factor for _every_ buffered sighting, at the pose it was made from (the typed `anchor` of `MapHypothesis[S, A]`).
+- **Landmark initialisation is its own strategy.** Range-bearing readings initialise immediately; bearing-only readings wait for parallax and are triangulated. The initialiser says how the landmark depends on the pose of each sighting, and each backend makes of that what it needs. The typed `anchor` of `MapHypothesis[S, A]` names these poses: GraphSLAM adds a factor for _every_ buffered sighting, and the Kalman filters keep a clone of the pose until the landmark is placed. See [decision 8](docs/decisions/0008-clone-the-poses-pending-landmarks-were-seen-from.md).
 - **Variants differ in one decision each.** EKF vs UKF is the `Linearizer` (analytic Jacobians vs unscented statistical regression, fed to the same Kalman equations). FastSLAM 1.0 vs 2.0 is the `PoseProposal` (motion model vs observation-conditioned).
 
 ### Typing details
@@ -87,11 +87,12 @@ uv run python examples/compare_estimators_3d.py   # 3D: 5 estimators × lidar / 
 uv run python examples/benchmark.py --seeds 0-9   # mean and spread over seeds; see --help
 ```
 
-One seed says little about which estimator is better. [Results for ten](docs/results/data-association.md).
+One seed says little about which estimator is better. Results for ten: [data association](docs/results/data-association.md), [bearing-only](docs/results/bearing-only.md).
 
 ## Known limitations
 
-- **Bearing-only filtering is geometry-sensitive.** Filters keep no past poses, so a triangulated landmark enters the map treated as independent of the current pose. Its uncertainty is conservatively inflated by the uncertainty of the poses it was triangulated from. GraphSLAM keeps those poses and is markedly more robust. Inverse-depth parametrisation or stochastic cloning would close the gap.
+- **Bearing-only filters are still over-confident when noise is high.** The median pose NEES of the EKF is 9 in 2D and 16 in 3D, where about 2.4 and 5.3 would be expected. This is linearisation error, which vanishes with the noise. GraphSLAM linearises again and again, and stays consistent. See the [results](docs/results/bearing-only.md).
+- **A landmark straight ahead has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
 - **FastSLAM closes loops poorly without known correspondence.** The number of landmarks comes out right, but only because old landmarks are pruned once their duplicates have replaced them. The trajectory is no better than with the duplicates. See the [results](docs/results/data-association.md).
 - **Filters stay over-confident after a wrong match.** No map manager can undo one. The benchmark reports the pose NEES, which shows it. EKF and UKF are also over-confident in 3D when rotation noise is high; GraphSLAM is not.
 - **GraphSLAM with unknown correspondence needs an `interim_optimizer`** if `optimize_every` is above 1. Otherwise it associates against a stale pose and creates duplicates.
