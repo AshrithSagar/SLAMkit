@@ -8,7 +8,7 @@ Runs a suite over several seeds and prints mean and spread::
     uv run python examples/benchmark.py --scenario nearest --estimator fast \\
         --json out.json --csv out.csv
 
-The full 2D suite takes a few minutes per seed-and-worker with unknown
+The full 2D suite takes two to three minutes per seed, most of it for unknown
 correspondence; ``--scenario`` and ``--estimator`` pick parts of it.
 """
 # examples/benchmark.py
@@ -111,7 +111,7 @@ class Main:
     def __init__(self, options: Options) -> None:
         self._options = options
         # Piped output has no width of its own, and the tables need some.
-        self._console = Console(width=max(Console().width, 110))
+        self._console = Console(width=max(Console().width, 120))
 
     def run(self) -> None:
         options = self._options
