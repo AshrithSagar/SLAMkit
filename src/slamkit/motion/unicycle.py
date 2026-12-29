@@ -8,7 +8,8 @@ import numpy as np
 
 from slamkit.core.arrays import Mat3, Matrix, Vector
 from slamkit.core.frames import BodyFrame
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Planar
+from slamkit.geometry.se2 import SE2, InPlane
 from slamkit.motion.controls import VelocityCommand
 from slamkit.motion.model import MotionModel
 from slamkit.probability.covariance import Covariance
@@ -18,7 +19,7 @@ __all__ = [
 ]
 
 
-class UnicycleMotionModel(MotionModel[VelocityCommand]):
+class UnicycleMotionModel(InPlane, MotionModel[Planar, VelocityCommand]):
     """Constant ``(v, ω)`` for ``dt``: the increment is ``Exp([v·dt, 0, ω·dt])``,
     an exact arc (no small-step Euler approximation).
 

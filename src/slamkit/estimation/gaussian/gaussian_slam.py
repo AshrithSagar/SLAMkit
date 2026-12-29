@@ -16,9 +16,10 @@ from collections.abc import Collection, Sequence
 import numpy as np
 
 from slamkit.association.base import DataAssociator
-from slamkit.core.arrays import Mat3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
+from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import MapHypothesis, SlamEstimate, SlamEstimator
 from slamkit.estimation.gaussian.linearizer import (
     AnalyticLinearizer,
@@ -26,7 +27,7 @@ from slamkit.estimation.gaussian.linearizer import (
     UnscentedLinearizer,
 )
 from slamkit.estimation.gaussian.state import GaussianSlamState
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
@@ -45,34 +46,37 @@ __all__ = [
 ]
 
 
-class GaussianSlam[C: Control](SlamEstimator[C], MapHypothesis[None]):
+class GaussianSlam[S: Space, C: Control](SlamEstimator[S, C], MapHypothesis[S, None]):
     """Kalman-filter SLAM, composed from a motion model, a data associator, a
     linearizer and a landmark initializer."""
 
     def __init__(
         self,
-        motion_model: MotionModel[C],
+        motion_model: MotionModel[S, C],
         associator: DataAssociator,
         linearizer: Linearizer,
-        initial_pose: SE2[WorldFrame, BodyFrame] | None = None,
-        initial_covariance: Mat3 | None = None,
+        initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
+        initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
     ) -> None:
         super().__init__(initializer)
         self._motion_model = motion_model
         self._associator = associator
         self._linearizer = linearizer
-        self._state = GaussianSlamState(
+        pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
             if initial_pose is not None
-            else SE2[WorldFrame, BodyFrame].identity(),
+            else motion_model.geometry.identity()
+        )
+        self._state = GaussianSlamState(
+            pose,
             initial_covariance
             if initial_covariance is not None
-            else Mat3(np.eye(3) * 1e-9),
+            else Matrix(np.eye(pose.DOF) * 1e-9),
         )
 
     @property
-    def state(self) -> GaussianSlamState:
+    def state(self) -> GaussianSlamState[S]:
         return self._state
 
     # ── SlamEstimator ─────────────────────────────────────────────────────────
@@ -85,10 +89,10 @@ class GaussianSlam[C: Control](SlamEstimator[C], MapHypothesis[None]):
             )
         )
 
-    def update(self, observations: Sequence[Observation]) -> None:
+    def update(self, observations: Sequence[Observation[S]]) -> None:
         self.assimilate(observations, self._associator)
 
-    def estimate(self) -> SlamEstimate:
+    def estimate(self) -> SlamEstimate[S]:
         return SlamEstimate(
             self._state.pose, self._state.landmarks, self._state.pose_covariance
         )
@@ -100,18 +104,18 @@ class GaussianSlam[C: Control](SlamEstimator[C], MapHypothesis[None]):
         return None
 
     @property
-    def current_pose_covariance(self) -> Mat3:
+    def current_pose_covariance(self) -> Matrix:
         return self._state.pose_covariance
 
     @property
-    def current_pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._state.pose
 
     def landmark_ids(self) -> Collection[LandmarkId]:
         return self._state.landmark_ids()
 
     def linearize(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> MeasurementLinearization:
         return self._linearizer.linearize_measurement(
             observation,
@@ -124,7 +128,7 @@ class GaussianSlam[C: Control](SlamEstimator[C], MapHypothesis[None]):
         return self._state.joint_covariance(landmark_ids)
 
     def update_landmark(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         """The Kalman update, with the Joseph-form covariance for numerical robustness."""
         state = self._state
@@ -141,21 +145,21 @@ class GaussianSlam[C: Control](SlamEstimator[C], MapHypothesis[None]):
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization,
-        sightings: Sequence[Sighting[None]],
+        initialization: LandmarkInitialization[S],
+        sightings: Sequence[Sighting[S, None]],
     ) -> None:
         self._state.augment(landmark_id, initialization)
 
 
-class EkfSlam[C: Control](GaussianSlam[C]):
+class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
     """EKF-SLAM: Gaussian SLAM linearised by analytic Jacobians at the mean."""
 
     def __init__(
         self,
-        motion_model: MotionModel[C],
+        motion_model: MotionModel[S, C],
         associator: DataAssociator,
-        initial_pose: SE2[WorldFrame, BodyFrame] | None = None,
-        initial_covariance: Mat3 | None = None,
+        initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
+        initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
     ) -> None:
         super().__init__(
@@ -168,7 +172,7 @@ class EkfSlam[C: Control](GaussianSlam[C]):
         )
 
 
-class UkfSlam[C: Control](GaussianSlam[C]):
+class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
     """UKF-SLAM: Gaussian SLAM linearised by unscented statistical regression.
 
     Needs no Jacobians, and accounts for model curvature over the current
@@ -177,10 +181,10 @@ class UkfSlam[C: Control](GaussianSlam[C]):
 
     def __init__(
         self,
-        motion_model: MotionModel[C],
+        motion_model: MotionModel[S, C],
         associator: DataAssociator,
-        initial_pose: SE2[WorldFrame, BodyFrame] | None = None,
-        initial_covariance: Mat3 | None = None,
+        initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
+        initial_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
         transform: UnscentedTransform | None = None,
     ) -> None:

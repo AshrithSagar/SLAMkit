@@ -23,11 +23,12 @@ from slamkit.association.base import (
     NewLandmark,
     Unassociated,
 )
-from slamkit.core.arrays import Mat3
+from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.initialization.fallback import FallbackInitializer
 from slamkit.motion.controls import Control
@@ -42,17 +43,17 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class SlamEstimate:
+class SlamEstimate[S: Space]:
     """A point estimate of the current pose and the map."""
 
-    pose: SE2[WorldFrame, BodyFrame]
-    landmarks: Mapping[LandmarkId, Point2[WorldFrame]] = field(
-        default_factory=dict[LandmarkId, Point2[WorldFrame]]
+    pose: Pose[S, WorldFrame, BodyFrame]
+    landmarks: Mapping[LandmarkId, Point[S, WorldFrame]] = field(
+        default_factory=dict[LandmarkId, Point[S, WorldFrame]]
     )
-    pose_covariance: Mat3 | None = None
+    pose_covariance: Matrix | None = None
 
 
-class SlamEstimator[C: Control](ABC):
+class SlamEstimator[S: Space, C: Control](ABC):
     """Online SLAM: alternately predict with a control and update with observations."""
 
     @abstractmethod
@@ -60,28 +61,30 @@ class SlamEstimator[C: Control](ABC):
         """Propagate the belief through the motion model."""
 
     @abstractmethod
-    def update(self, observations: Sequence[Observation]) -> None:
+    def update(self, observations: Sequence[Observation[S]]) -> None:
         """Condition the belief on a batch of simultaneous observations."""
 
     @abstractmethod
-    def estimate(self) -> SlamEstimate: ...
+    def estimate(self) -> SlamEstimate[S]: ...
 
-    def step(self, control: C, observations: Sequence[Observation]) -> SlamEstimate:
+    def step(
+        self, control: C, observations: Sequence[Observation[S]]
+    ) -> SlamEstimate[S]:
         self.predict(control)
         self.update(observations)
         return self.estimate()
 
 
-class SmoothingSlamEstimator[C: Control](SlamEstimator[C]):
+class SmoothingSlamEstimator[S: Space, C: Control](SlamEstimator[S, C]):
     """An estimator that keeps (and re-estimates) the whole trajectory, not just
     the latest pose -- full SLAM rather than online SLAM."""
 
     @abstractmethod
-    def trajectory(self) -> Sequence[SE2[WorldFrame, BodyFrame]]:
+    def trajectory(self) -> Sequence[Pose[S, WorldFrame, BodyFrame]]:
         """Current estimate of every pose so far, starting with the initial one."""
 
 
-class MapHypothesis[A](AssociationContext):
+class MapHypothesis[S: Space, A](AssociationContext[S]):
     """One self-consistent hypothesis about the map, into which associated
     observations are folded.
 
@@ -100,16 +103,16 @@ class MapHypothesis[A](AssociationContext):
             initializer if initializer is not None else FallbackInitializer.standard()
         )
         self._max_sightings = max_sightings
-        self._pending: dict[LandmarkId, list[Sighting[A]]] = {}
+        self._pending: dict[LandmarkId, list[Sighting[S, A]]] = {}
 
     @property
     @abstractmethod
-    def current_pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         """The pose estimate observations are currently made from."""
 
     @property
     @abstractmethod
-    def current_pose_covariance(self) -> Mat3:
+    def current_pose_covariance(self) -> Matrix:
         """The uncertainty of ``current_pose``, in its right tangent space."""
 
     @property
@@ -125,7 +128,7 @@ class MapHypothesis[A](AssociationContext):
 
     @abstractmethod
     def update_landmark(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         """Fold in ``observation`` as a re-observation of a mapped landmark."""
 
@@ -133,13 +136,13 @@ class MapHypothesis[A](AssociationContext):
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization,
-        sightings: Sequence[Sighting[A]],
+        initialization: LandmarkInitialization[S],
+        sightings: Sequence[Sighting[S, A]],
     ) -> None:
         """Extend the map with an initialised landmark, given every sighting that
         led to it (oldest first; the last was made from the current pose)."""
 
-    def introduce(self, observation: Observation, landmark_id: LandmarkId) -> bool:
+    def introduce(self, observation: Observation[S], landmark_id: LandmarkId) -> bool:
         """Record a sighting of an unmapped landmark, and add it to the map as
         soon as the initialiser can place it. Returns whether it was added."""
         sightings = self._pending.setdefault(landmark_id, [])
@@ -160,7 +163,7 @@ class MapHypothesis[A](AssociationContext):
         return True
 
     def assimilate(
-        self, observations: Sequence[Observation], associator: DataAssociator
+        self, observations: Sequence[Observation[S]], associator: DataAssociator
     ) -> list[Association]:
         """Associate a batch against this hypothesis, then apply it in order."""
         associations = associator.associate(observations, self)
@@ -174,6 +177,6 @@ class MapHypothesis[A](AssociationContext):
                     pass
         return associations
 
-    def _inherit_pending(self, other: MapHypothesis[A]) -> None:
+    def _inherit_pending(self, other: MapHypothesis[S, A]) -> None:
         """Copy ``other``'s pending sightings (for hypotheses that fork)."""
         self._pending = {lid: list(s) for lid, s in other._pending.items()}

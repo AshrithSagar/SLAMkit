@@ -27,12 +27,13 @@ a tag, when present, is just evidence it may use.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from slamkit.core.arrays import Mat2, Mat2x3, Mat3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.geometry.ray import Ray
-from slamkit.geometry.se2 import SE2
 from slamkit.probability.covariance import Covariance
 
 __all__ = [
@@ -51,9 +52,9 @@ class MeasurementLinearization:
     innovation: Vector
     """``z ⊖ h(x, l)``."""
     wrt_pose: Matrix
-    """``∂h/∂x``, shape ``(k, 3)``."""
+    """``∂h/∂x``, shape ``(k, pose DOF)``."""
     wrt_landmark: Matrix
-    """``∂h/∂l``, shape ``(k, 2)``."""
+    """``∂h/∂l``, shape ``(k, landmark DOF)``."""
     noise_covariance: Matrix
     """``R`` (plus any linearisation-error covariance), shape ``(k, k)``."""
 
@@ -63,7 +64,7 @@ class MeasurementLinearization:
 
 
 @dataclass(frozen=True, slots=True)
-class LandmarkInitialization:
+class LandmarkInitialization[S: Space]:
     """A new landmark's position and the information to insert it into a belief.
 
     The landmark covariance splits into a part correlated with the *current*
@@ -72,22 +73,21 @@ class LandmarkInitialization:
     triangulation over past poses gives only the latter.
     """
 
-    position: Point2[WorldFrame]
-    wrt_pose: Mat2x3
+    position: Point[S, WorldFrame]
+    wrt_pose: Matrix
     """``∂l/∂x`` for the current pose ``x``."""
-    measurement_covariance: Mat2
+    measurement_covariance: Matrix
     """The covariance ``l`` would have if the current pose were known exactly."""
 
-    def covariance(self, pose_covariance: Mat3 | None = None) -> Mat2:
+    def covariance(self, pose_covariance: Matrix | None = None) -> Matrix:
         """``Σ_l = J_x Σ_x J_xᵀ + Σ_meas`` (just ``Σ_meas`` for a known pose)."""
-        sigma = Matrix(self.measurement_covariance)
+        sigma = self.measurement_covariance
         if pose_covariance is not None:
-            jx, px = Matrix(self.wrt_pose), Matrix(pose_covariance)
-            sigma = Matrix(sigma + Covariance.propagate(jx, px))
-        return Mat2(Covariance.symmetrize(sigma))
+            sigma = Matrix(sigma + Covariance.propagate(self.wrt_pose, pose_covariance))
+        return Covariance.symmetrize(sigma)
 
 
-class Observation(ABC):
+class Observation[S: Space](ABC):
     """One reading about one (as yet unidentified) point landmark."""
 
     __slots__ = ()
@@ -107,21 +107,21 @@ class Observation(ABC):
 
     @abstractmethod
     def residual(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> Vector:
         """``z ⊖ h(x, l)``, without Jacobians."""
 
     @abstractmethod
     def linearize(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> MeasurementLinearization: ...
 
     @abstractmethod
     def initialize_landmark(
-        self, pose: SE2[WorldFrame, BodyFrame]
-    ) -> LandmarkInitialization | None:
+        self, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> LandmarkInitialization[S] | None:
         """The landmark this reading implies, or ``None`` if one reading cannot fix it."""
 
     @abstractmethod
-    def ray(self, pose: SE2[WorldFrame, BodyFrame]) -> Ray[WorldFrame]:
+    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
         """The world-frame half-line from the sensor along which the landmark lies."""

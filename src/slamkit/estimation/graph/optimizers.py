@@ -8,6 +8,7 @@ Nonlinear least squares on manifolds: iterate "linearise, solve, retract".
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+from slamkit.core.spaces import Space
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.linear import NormalEquations
 from slamkit.estimation.graph.values import Values
@@ -21,8 +22,8 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class OptimizationResult:
-    values: Values
+class OptimizationResult[S: Space]:
+    values: Values[S]
     iterations: int
     initial_error: float
     final_error: float
@@ -30,8 +31,8 @@ class OptimizationResult:
 
 
 @dataclass(frozen=True, slots=True)
-class _Step:
-    values: Values
+class _Step[S: Space]:
+    values: Values[S]
     error: float
 
 
@@ -48,7 +49,9 @@ class Optimizer(ABC):
         self._relative_tolerance = relative_tolerance
         self._absolute_tolerance = absolute_tolerance
 
-    def optimize(self, graph: FactorGraph, values: Values) -> OptimizationResult:
+    def optimize[S: Space](
+        self, graph: FactorGraph[S], values: Values[S]
+    ) -> OptimizationResult[S]:
         self._reset()
         initial_error = error = graph.error(values)
         for iteration in range(1, self._max_iterations + 1):
@@ -74,18 +77,18 @@ class Optimizer(ABC):
         """Hook to clear per-run state (e.g. a damping factor)."""
 
     @abstractmethod
-    def _iterate(
-        self, graph: FactorGraph, values: Values, error: float
-    ) -> _Step | None:
+    def _iterate[S: Space](
+        self, graph: FactorGraph[S], values: Values[S], error: float
+    ) -> _Step[S] | None:
         """One iteration from ``values``; ``None`` if no improving step exists."""
 
 
 class GaussNewton(Optimizer):
     """Full Gauss-Newton steps. Fast near the optimum; can overshoot far from it."""
 
-    def _iterate(
-        self, graph: FactorGraph, values: Values, error: float
-    ) -> _Step | None:
+    def _iterate[S: Space](
+        self, graph: FactorGraph[S], values: Values[S], error: float
+    ) -> _Step[S] | None:
         candidate = values.retract(NormalEquations(graph, values).solve())
         return _Step(candidate, graph.error(candidate))
 
@@ -112,9 +115,9 @@ class LevenbergMarquardt(Optimizer):
     def _reset(self) -> None:
         self._damping = self._initial_damping
 
-    def _iterate(
-        self, graph: FactorGraph, values: Values, error: float
-    ) -> _Step | None:
+    def _iterate[S: Space](
+        self, graph: FactorGraph[S], values: Values[S], error: float
+    ) -> _Step[S] | None:
         system = NormalEquations(graph, values)
         while self._damping <= self._max_damping:
             candidate = values.retract(system.solve(self._damping))

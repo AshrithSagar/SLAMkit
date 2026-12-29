@@ -11,8 +11,9 @@ from dataclasses import dataclass
 
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.motion.controls import Control
 from slamkit.sensing.observation import Observation
 
@@ -24,25 +25,25 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class SlamStep[C: Control]:
+class SlamStep[S: Space, C: Control]:
     """The robot moved under ``control``, then made ``observations``."""
 
     control: C
-    observations: tuple[Observation, ...]
+    observations: tuple[Observation[S], ...]
 
 
 @dataclass(frozen=True, slots=True)
-class GroundTruth:
-    trajectory: tuple[SE2[WorldFrame, BodyFrame], ...]
+class GroundTruth[S: Space]:
+    trajectory: tuple[Pose[S, WorldFrame, BodyFrame], ...]
     """Every true pose, starting with the initial one (``len(steps) + 1`` poses)."""
-    landmarks: Mapping[LandmarkId, Point2[WorldFrame]]
+    landmarks: Mapping[LandmarkId, Point[S, WorldFrame]]
 
 
 @dataclass(frozen=True, slots=True)
-class Dataset[C: Control]:
-    initial_pose: SE2[WorldFrame, BodyFrame]
-    steps: tuple[SlamStep[C], ...]
-    ground_truth: GroundTruth | None = None
+class Dataset[S: Space, C: Control]:
+    initial_pose: Pose[S, WorldFrame, BodyFrame]
+    steps: tuple[SlamStep[S, C], ...]
+    ground_truth: GroundTruth[S] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -53,7 +54,7 @@ class Dataset[C: Control]:
                 "ground truth must contain one pose per step plus the initial pose"
             )
 
-    def __iter__(self) -> Iterator[SlamStep[C]]:
+    def __iter__(self) -> Iterator[SlamStep[S, C]]:
         return iter(self.steps)
 
     def __len__(self) -> int:

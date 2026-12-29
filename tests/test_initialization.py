@@ -3,7 +3,7 @@ from typing import Any
 
 import numpy as np
 
-from slamkit.core import BodyFrame, Mat3, WorldFrame
+from slamkit.core import BodyFrame, Mat3, Planar, WorldFrame
 from slamkit.geometry import SE2, Point2
 from slamkit.initialization import (
     FallbackInitializer,
@@ -25,10 +25,10 @@ RANGE_BEARING = PointSensor("rb", RangeBearingModel(0.1, 0.01))
 
 
 def look_from[M: Measurement[Any]](
-    sensor: PointSensor[M], *xs: float
-) -> list[Sighting[None]]:
+    sensor: PointSensor[Planar, M], *xs: float
+) -> list[Sighting[Planar, None]]:
     """Noise-free sightings of ``LANDMARK`` from poses along the x-axis."""
-    result: list[Sighting[None]] = []
+    result: list[Sighting[Planar, None]] = []
     for x in xs:
         pose = SE2[WorldFrame, BodyFrame](x, 0.0, 0.3)
         measurement = sensor.predict(pose, LANDMARK).measurement

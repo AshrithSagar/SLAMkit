@@ -23,6 +23,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from slamkit.association.base import DataAssociator, Matched, NewLandmark
+from slamkit.core.spaces import Space
 from slamkit.estimation.particle.particle import Particle
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
@@ -39,19 +40,19 @@ class PoseProposal(ABC):
     """How a particle's pose is predicted, then conditioned and weighted."""
 
     @abstractmethod
-    def predict[C: Control](
+    def predict[S: Space, C: Control](
         self,
-        particle: Particle,
-        motion_model: MotionModel[C],
+        particle: Particle[S],
+        motion_model: MotionModel[S, C],
         control: C,
         rng: np.random.Generator,
     ) -> None: ...
 
     @abstractmethod
-    def update(
+    def update[S: Space](
         self,
-        particle: Particle,
-        observations: Sequence[Observation],
+        particle: Particle[S],
+        observations: Sequence[Observation[S]],
         associator: DataAssociator,
         rng: np.random.Generator,
     ) -> None:
@@ -61,19 +62,19 @@ class PoseProposal(ABC):
 class MotionProposal(PoseProposal):
     """FastSLAM 1.0: sample from the motion model, weight by the observations."""
 
-    def predict[C: Control](
+    def predict[S: Space, C: Control](
         self,
-        particle: Particle,
-        motion_model: MotionModel[C],
+        particle: Particle[S],
+        motion_model: MotionModel[S, C],
         control: C,
         rng: np.random.Generator,
     ) -> None:
         particle.move_to(motion_model.sample(particle.pose, control, rng))
 
-    def update(
+    def update[S: Space](
         self,
-        particle: Particle,
-        observations: Sequence[Observation],
+        particle: Particle[S],
+        observations: Sequence[Observation[S]],
         associator: DataAssociator,
         rng: np.random.Generator,
     ) -> None:
@@ -84,19 +85,19 @@ class ObservationProposal(PoseProposal):
     """FastSLAM 2.0: sample from the motion prior *conditioned on* the
     observations of mapped landmarks."""
 
-    def predict[C: Control](
+    def predict[S: Space, C: Control](
         self,
-        particle: Particle,
-        motion_model: MotionModel[C],
+        particle: Particle[S],
+        motion_model: MotionModel[S, C],
         control: C,
         rng: np.random.Generator,
     ) -> None:
         particle.predict_pose(motion_model.linearize(particle.pose, control))
 
-    def update(
+    def update[S: Space](
         self,
-        particle: Particle,
-        observations: Sequence[Observation],
+        particle: Particle[S],
+        observations: Sequence[Observation[S]],
         associator: DataAssociator,
         rng: np.random.Generator,
     ) -> None:

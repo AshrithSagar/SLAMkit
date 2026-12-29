@@ -4,7 +4,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from slamkit.core import BodyFrame, LandmarkId, SensorFrame, WorldFrame
+from slamkit.core import BodyFrame, LandmarkId, Planar, SensorFrame, WorldFrame
 from slamkit.geometry import SE2, NumericalJacobian, Point2
 from slamkit.probability import Covariance
 from slamkit.sensing import (
@@ -25,7 +25,7 @@ EXTRINSIC = SE2[BodyFrame, SensorFrame](0.3, -0.1, -0.5)
 
 BEARING = PointSensor("bearing", BearingModel(0.01), extrinsic=EXTRINSIC)
 
-INVERTIBLE: list[PointSensor[Any]] = [
+INVERTIBLE: list[PointSensor[Planar, Any]] = [
     PointSensor("range-bearing", RangeBearingModel(0.1, 0.02)),
     PointSensor(
         "range-bearing-offset", RangeBearingModel(0.1, 0.02), extrinsic=EXTRINSIC
@@ -44,7 +44,9 @@ class TestMeasurement:
 class TestPointSensor:
     jacobian = NumericalJacobian()
 
-    def test_prediction_jacobians(self, sensor: PointSensor[Measurement[Any]]) -> None:
+    def test_prediction_jacobians(
+        self, sensor: PointSensor[Planar, Measurement[Any]]
+    ) -> None:
         prediction = sensor.predict(POSE, LANDMARK)
         assert np.allclose(
             self.jacobian(lambda x: sensor.predict(x, LANDMARK).measurement, POSE),
@@ -58,7 +60,7 @@ class TestPointSensor:
         )
 
     def test_linearization_of_exact_measurement_has_zero_innovation(
-        self, sensor: PointSensor[Measurement[Any]]
+        self, sensor: PointSensor[Planar, Measurement[Any]]
     ) -> None:
         measurement = sensor.predict(POSE, LANDMARK).measurement
         assert np.allclose(
@@ -66,7 +68,7 @@ class TestPointSensor:
         )
 
     def test_residual_matches_linearization(
-        self, sensor: PointSensor[Measurement[Any]]
+        self, sensor: PointSensor[Planar, Measurement[Any]]
     ) -> None:
         measurement = sensor.predict(POSE, Point2[WorldFrame](4.2, 1.3)).measurement
         assert np.allclose(
@@ -75,7 +77,7 @@ class TestPointSensor:
         )
 
     def test_ray_passes_through_landmark(
-        self, sensor: PointSensor[Measurement[Any]]
+        self, sensor: PointSensor[Planar, Measurement[Any]]
     ) -> None:
         ray = sensor.ray(sensor.predict(POSE, LANDMARK).measurement, POSE)
         depth = ray.depth_of(LANDMARK)
@@ -89,16 +91,16 @@ class TestInvertibleSensor:
 
     def initialize(
         self,
-        sensor: PointSensor[Measurement[Any]],
+        sensor: PointSensor[Planar, Measurement[Any]],
         measurement: Measurement[Any],
         pose: SE2[WorldFrame, BodyFrame],
-    ) -> LandmarkInitialization:
+    ) -> LandmarkInitialization[Planar]:
         initialization = sensor.initialize_landmark(measurement, pose)
         assert initialization is not None
         return initialization
 
     def test_initialization_inverts_prediction(
-        self, sensor: PointSensor[Measurement[Any]]
+        self, sensor: PointSensor[Planar, Measurement[Any]]
     ) -> None:
         measurement = sensor.predict(POSE, LANDMARK).measurement
         assert np.allclose(
@@ -107,7 +109,7 @@ class TestInvertibleSensor:
         )
 
     def test_initialization_jacobians(
-        self, sensor: PointSensor[Measurement[Any]]
+        self, sensor: PointSensor[Planar, Measurement[Any]]
     ) -> None:
         measurement = sensor.predict(POSE, LANDMARK).measurement
         init = self.initialize(sensor, measurement, POSE)

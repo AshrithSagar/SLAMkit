@@ -8,7 +8,8 @@ import math
 
 from slamkit.core.arrays import Mat3
 from slamkit.core.frames import BodyFrame
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Planar
+from slamkit.geometry.se2 import SE2, InPlane
 from slamkit.motion.controls import Odometry
 from slamkit.motion.model import MotionModel
 from slamkit.probability.covariance import Covariance
@@ -18,7 +19,7 @@ __all__ = [
 ]
 
 
-class OdometryMotionModel(MotionModel[Odometry]):
+class OdometryMotionModel(InPlane, MotionModel[Planar, Odometry]):
     """The odometry reading *is* the increment; its noise grows with the motion.
 
     Standard deviations per step::

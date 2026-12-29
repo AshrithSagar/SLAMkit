@@ -5,7 +5,7 @@ A FastSLAM particle: one trajectory hypothesis, carrying its own map.
 
 Conditioned on a known trajectory, landmarks are independent (the
 Rao-Blackwellisation behind FastSLAM), so each particle keeps a small,
-separate 2×2 EKF per landmark instead of one joint covariance.
+separate EKF per landmark instead of one joint covariance.
 
 A particle's pose is normally a *sample* (known exactly). Between a motion
 prediction and its sampling it may instead carry a Gaussian pose prior, which
@@ -18,12 +18,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from slamkit.core.arrays import Mat2, Mat3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
+from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import MapHypothesis
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.motion.model import MotionLinearization
 from slamkit.probability.covariance import Covariance
@@ -41,14 +42,14 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class LandmarkBelief:
+class LandmarkBelief[S: Space]:
     """A landmark's Gaussian, conditioned on the owning particle's trajectory."""
 
-    mean: Point2[WorldFrame]
-    covariance: Mat2
+    mean: Point[S, WorldFrame]
+    covariance: Matrix
 
 
-class Particle(MapHypothesis[None]):
+class Particle[S: Space](MapHypothesis[S, None]):
     """A pose (sample or Gaussian prior), its log-weight, and its own landmark map.
 
     Landmark beliefs are immutable, so copying a particle on resampling is a
@@ -57,28 +58,28 @@ class Particle(MapHypothesis[None]):
 
     def __init__(
         self,
-        pose: SE2[WorldFrame, BodyFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
         log_weight: float = 0.0,
-        landmarks: Mapping[LandmarkId, LandmarkBelief] | None = None,
-        pose_covariance: Mat3 | None = None,
+        landmarks: Mapping[LandmarkId, LandmarkBelief[S]] | None = None,
+        pose_covariance: Matrix | None = None,
         initializer: LandmarkInitializer | None = None,
     ) -> None:
         super().__init__(initializer)
         self._pose = pose
         self._pose_covariance = (
-            pose_covariance if pose_covariance is not None else Mat3(np.zeros((3, 3)))
+            pose_covariance if pose_covariance is not None else self._certain(pose)
         )
         self._log_weight = log_weight
-        self._landmarks: dict[LandmarkId, LandmarkBelief] = (
+        self._landmarks: dict[LandmarkId, LandmarkBelief[S]] = (
             dict(landmarks) if landmarks else {}
         )
 
     @property
-    def pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._pose
 
     @property
-    def pose_covariance(self) -> Mat3:
+    def pose_covariance(self) -> Matrix:
         """Zero once the pose has been sampled."""
         return self._pose_covariance
 
@@ -87,18 +88,18 @@ class Particle(MapHypothesis[None]):
         return self._log_weight
 
     @property
-    def landmarks(self) -> Mapping[LandmarkId, LandmarkBelief]:
+    def landmarks(self) -> Mapping[LandmarkId, LandmarkBelief[S]]:
         return self._landmarks
 
-    def move_to(self, pose: SE2[WorldFrame, BodyFrame]) -> None:
+    def move_to(self, pose: Pose[S, WorldFrame, BodyFrame]) -> None:
         """Set the pose to a known sample."""
         self._pose = pose
-        self._pose_covariance = Mat3(np.zeros((3, 3)))
+        self._pose_covariance = self._certain(pose)
 
     def reweight(self, log_weight: float) -> None:
         self._log_weight = log_weight
 
-    def copy(self) -> Particle:
+    def copy(self) -> Particle[S]:
         twin = Particle(
             self._pose,
             self._log_weight,
@@ -111,33 +112,32 @@ class Particle(MapHypothesis[None]):
 
     # ── Pose proposal (FastSLAM 2.0) ──────────────────────────────────────────
 
-    def predict_pose(self, motion: MotionLinearization) -> None:
+    def predict_pose(self, motion: MotionLinearization[S]) -> None:
         """Replace the pose by a Gaussian prior ``N(g(x, u), F Σ Fᵀ + Q)``."""
-        f = Matrix(motion.wrt_pose)
         self._pose = motion.predicted
-        self._pose_covariance = Mat3(
-            Covariance.propagate(f, Matrix(self._pose_covariance))
+        self._pose_covariance = Matrix(
+            Covariance.propagate(motion.wrt_pose, self._pose_covariance)
             + motion.noise_covariance
         )
 
-    def condition_pose(self, observation: Observation, landmark_id: LandmarkId) -> None:
+    def condition_pose(
+        self, observation: Observation[S], landmark_id: LandmarkId
+    ) -> None:
         """Kalman-update the pose prior with one observation of a mapped landmark,
         the landmark's uncertainty folded into the measurement noise; the
         particle is reweighted by the observation's predictive likelihood."""
         linearization, belief = self._linearize(observation, landmark_id)
-        hx, sigma = linearization.wrt_pose, Matrix(self._pose_covariance)
+        hx, sigma = linearization.wrt_pose, self._pose_covariance
         noise = Matrix(
             linearization.noise_covariance
-            + Covariance.propagate(
-                linearization.wrt_landmark, Matrix(belief.covariance)
-            )
+            + Covariance.propagate(linearization.wrt_landmark, belief.covariance)
         )
         s = Covariance.symmetrize(Matrix(Covariance.propagate(hx, sigma) + noise))
         gain = np.linalg.solve(s, hx @ sigma).T
-        i_kh = np.eye(self.POSE_DOF) - gain @ hx
+        i_kh = np.eye(sigma.shape[0]) - gain @ hx
         self._pose = self._pose.oplus(Vector(gain @ linearization.innovation))
-        self._pose_covariance = Mat3(
-            Covariance.symmetrize(Matrix(i_kh @ sigma @ i_kh.T + gain @ noise @ gain.T))
+        self._pose_covariance = Covariance.symmetrize(
+            Matrix(i_kh @ sigma @ i_kh.T + gain @ noise @ gain.T)
         )
         self._log_weight += Innovation(linearization.innovation, s).log_likelihood()
 
@@ -145,9 +145,7 @@ class Particle(MapHypothesis[None]):
         """Draw the pose from its Gaussian prior, making it known."""
         if np.any(self._pose_covariance):
             self.move_to(
-                self._pose.oplus(
-                    Gaussian.zero_mean(Matrix(self._pose_covariance)).sample(rng)
-                )
+                self._pose.oplus(Gaussian.zero_mean(self._pose_covariance).sample(rng))
             )
 
     # ── MapHypothesis ─────────────────────────────────────────────────────────
@@ -157,36 +155,38 @@ class Particle(MapHypothesis[None]):
         return None
 
     @property
-    def current_pose_covariance(self) -> Mat3:
+    def current_pose_covariance(self) -> Matrix:
         return self._pose_covariance
 
     @property
-    def current_pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._pose
 
     def landmark_ids(self) -> Collection[LandmarkId]:
         return self._landmarks.keys()
 
     def linearize(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> MeasurementLinearization:
         return self._linearize(observation, landmark_id)[0]
 
     def covariance(self, landmark_ids: Sequence[LandmarkId]) -> Matrix:
         """Block-diagonal: given the trajectory, the pose and landmarks are independent."""
-        n = self.POSE_DOF + self.LANDMARK_DOF * len(landmark_ids)
+        blocks = [
+            self._pose_covariance,
+            *(self._landmarks[lid].covariance for lid in landmark_ids),
+        ]
+        n = sum(block.shape[0] for block in blocks)
         joint = np.zeros((n, n))
-        joint[: self.POSE_DOF, : self.POSE_DOF] = self._pose_covariance
-        for i, landmark_id in enumerate(landmark_ids):
-            block = slice(
-                self.POSE_DOF + i * self.LANDMARK_DOF,
-                self.POSE_DOF + (i + 1) * self.LANDMARK_DOF,
-            )
-            joint[block, block] = self._landmarks[landmark_id].covariance
+        start = 0
+        for block in blocks:
+            stop = start + block.shape[0]
+            joint[start:stop, start:stop] = block
+            start = stop
         return Matrix(joint)
 
     def update_landmark(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         """FastSLAM 1.0: reweight by the innovation likelihood at the (known)
         pose, then update the landmark."""
@@ -194,7 +194,7 @@ class Particle(MapHypothesis[None]):
         self.correct_landmark(observation, landmark_id)
 
     def correct_landmark(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         """Per-landmark EKF update at the current (known) pose; no reweighting."""
         linearization, belief = self._linearize(observation, landmark_id)
@@ -203,20 +203,20 @@ class Particle(MapHypothesis[None]):
             linearization.noise_covariance,
             belief.covariance,
         )
-        s = Covariance.propagate(h, Matrix(p)) + r
+        s = Covariance.propagate(h, p) + r
         gain = np.linalg.solve(s, h @ p).T
-        i_kh = np.eye(self.LANDMARK_DOF) - gain @ h
+        i_kh = np.eye(p.shape[0]) - gain @ h
         covariance = Covariance.symmetrize(
             Matrix(i_kh @ p @ i_kh.T + gain @ r @ gain.T)
         )
         mean = belief.mean.oplus(Vector(gain @ linearization.innovation))
-        self._landmarks[landmark_id] = LandmarkBelief(mean, Mat2(covariance))
+        self._landmarks[landmark_id] = LandmarkBelief(mean, covariance)
 
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization,
-        sightings: Sequence[Sighting[None]],
+        initialization: LandmarkInitialization[S],
+        sightings: Sequence[Sighting[S, None]],
     ) -> None:
         self._landmarks[landmark_id] = LandmarkBelief(
             initialization.position, initialization.covariance()
@@ -224,8 +224,13 @@ class Particle(MapHypothesis[None]):
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _certain(pose: Pose[S, WorldFrame, BodyFrame]) -> Matrix:
+        """The covariance of a pose that is known exactly."""
+        return Matrix(np.zeros((pose.DOF, pose.DOF)))
+
     def _linearize(
-        self, observation: Observation, landmark_id: LandmarkId
-    ) -> tuple[MeasurementLinearization, LandmarkBelief]:
+        self, observation: Observation[S], landmark_id: LandmarkId
+    ) -> tuple[MeasurementLinearization, LandmarkBelief[S]]:
         belief = self._landmarks[landmark_id]
         return observation.linearize(self._pose, belief.mean), belief

@@ -6,6 +6,7 @@ Single-shot initialisation
 
 from collections.abc import Sequence
 
+from slamkit.core.spaces import Space
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.sensing.observation import LandmarkInitialization
 
@@ -19,9 +20,9 @@ class SingleShotInitializer(LandmarkInitializer):
     initialisation). Waits forever for sensors that cannot invert one reading;
     combine with a triangulating initialiser for those."""
 
-    def initialize[A](
-        self, sightings: Sequence[Sighting[A]]
-    ) -> LandmarkInitialization | None:
+    def initialize[S: Space, A](
+        self, sightings: Sequence[Sighting[S, A]]
+    ) -> LandmarkInitialization[S] | None:
         if not sightings:
             return None
         latest = sightings[-1]

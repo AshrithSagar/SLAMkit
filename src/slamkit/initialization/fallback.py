@@ -6,6 +6,7 @@ Fallback initialisation
 
 from collections.abc import Sequence
 
+from slamkit.core.spaces import Space
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.initialization.single_shot import SingleShotInitializer
 from slamkit.initialization.triangulation import TriangulatingInitializer
@@ -30,9 +31,9 @@ class FallbackInitializer(LandmarkInitializer):
         any mix of point sensors, and is what estimators use by default."""
         return cls(SingleShotInitializer(), TriangulatingInitializer())
 
-    def initialize[A](
-        self, sightings: Sequence[Sighting[A]]
-    ) -> LandmarkInitialization | None:
+    def initialize[S: Space, A](
+        self, sightings: Sequence[Sighting[S, A]]
+    ) -> LandmarkInitialization[S] | None:
         for initializer in self._initializers:
             result = initializer.initialize(sightings)
             if result is not None:

@@ -11,9 +11,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from slamkit.core.arrays import Vec2, Vector
+from slamkit.core.arrays import Vector
 from slamkit.core.frames import Frame
-from slamkit.geometry.point import Point2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
 
 __all__ = [
     "Ray",
@@ -21,38 +22,41 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class Ray[F: Frame]:
+class Ray[S: Space, F: Frame]:
     """``origin + t · direction`` for ``t ≥ 0``, in frame ``F``."""
 
-    origin: Point2[F]
-    direction: Vec2
+    origin: Point[S, F]
+    direction: Vector
     """Unit length."""
 
     def __post_init__(self) -> None:
         norm = float(np.linalg.norm(self.direction))
         if not math.isclose(norm, 1.0, rel_tol=1e-9):
-            object.__setattr__(self, "direction", Vec2(self.direction / norm))
+            object.__setattr__(self, "direction", Vector(self.direction / norm))
 
-    def point_at(self, distance: float) -> Point2[F]:
+    def point_at(self, distance: float) -> Point[S, F]:
         return self.origin.oplus(Vector(distance * self.direction))
 
-    def depth_of(self, point: Point2[F]) -> float:
+    def depth_of(self, point: Point[S, F]) -> float:
         """Signed distance of ``point``'s projection along the ray."""
         return float(point.ominus(self.origin) @ self.direction)
 
-    def angle_to(self, other: Ray[F]) -> float:
+    def angle_to(self, other: Ray[S, F]) -> float:
         """The angle between the two directions, in ``[0, π]``."""
         cosine = float(np.clip(self.direction @ other.direction, -1.0, 1.0))
         return math.acos(cosine)
 
     @staticmethod
-    def closest_point[G: Frame](rays: Sequence[Ray[G]]) -> Point2[G] | None:
+    def closest_point[R: Space, G: Frame](
+        rays: Sequence[Ray[R, G]],
+    ) -> Point[R, G] | None:
         """The point minimising the summed squared distances to the rays' lines,
         or ``None`` if they are (near-)parallel."""
-        system = np.zeros((2, 2))
-        target = np.zeros(2)
+        n = rays[0].origin.DOF
+        system = np.zeros((n, n))
+        target = np.zeros(n)
         for ray in rays:
-            projector = np.eye(2) - np.outer(ray.direction, ray.direction)
+            projector = np.eye(n) - np.outer(ray.direction, ray.direction)
             system += projector
             target += projector @ ray.origin.to_vector()
         if np.linalg.cond(system) > 1e12:

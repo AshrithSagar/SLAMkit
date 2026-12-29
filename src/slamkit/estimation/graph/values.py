@@ -4,8 +4,9 @@ Keys and values
 Variables of a SLAM factor graph, and an assignment of estimates to them.
 
 Keys are typed by what they name, and ``Values`` is typed accordingly:
-``values[PoseKey(3)]`` is statically an ``SE2[WorldFrame, BodyFrame]`` and
-``values[LandmarkKey(7)]`` a ``Point2[WorldFrame]``.
+in a ``Values[S]``, ``values[PoseKey(3)]`` is statically a ``Pose[S, WorldFrame,
+BodyFrame]`` and ``values[LandmarkKey(7)]`` a ``Point[S, WorldFrame]``. A key only
+names a variable; how many degrees of freedom it has is up to its value.
 """
 # src/slamkit/estimation/graph/values.py
 
@@ -16,8 +17,9 @@ from typing import overload
 from slamkit.core.arrays import Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 
 __all__ = [
     "Key",
@@ -33,8 +35,6 @@ class PoseKey:
 
     index: int
 
-    DOF = SE2.DOF
-
     def __str__(self) -> str:
         return f"x{self.index}"
 
@@ -45,8 +45,6 @@ class LandmarkKey:
 
     landmark_id: LandmarkId
 
-    DOF = Point2.DOF
-
     def __str__(self) -> str:
         return f"l{self.landmark_id}"
 
@@ -54,28 +52,30 @@ class LandmarkKey:
 type Key = PoseKey | LandmarkKey
 
 
-class Values:
+class Values[S: Space]:
     """A typed assignment ``key → manifold value``."""
 
     def __init__(self) -> None:
-        self._poses: dict[PoseKey, SE2[WorldFrame, BodyFrame]] = {}
-        self._landmarks: dict[LandmarkKey, Point2[WorldFrame]] = {}
+        self._poses: dict[PoseKey, Pose[S, WorldFrame, BodyFrame]] = {}
+        self._landmarks: dict[LandmarkKey, Point[S, WorldFrame]] = {}
 
     @overload
-    def __getitem__(self, key: PoseKey) -> SE2[WorldFrame, BodyFrame]: ...
+    def __getitem__(self, key: PoseKey) -> Pose[S, WorldFrame, BodyFrame]: ...
     @overload
-    def __getitem__(self, key: LandmarkKey) -> Point2[WorldFrame]: ...
-    def __getitem__(self, key: Key) -> SE2[WorldFrame, BodyFrame] | Point2[WorldFrame]:
+    def __getitem__(self, key: LandmarkKey) -> Point[S, WorldFrame]: ...
+    def __getitem__(
+        self, key: Key
+    ) -> Pose[S, WorldFrame, BodyFrame] | Point[S, WorldFrame]:
         match key:
             case PoseKey():
                 return self._poses[key]
             case LandmarkKey():
                 return self._landmarks[key]
 
-    def set_pose(self, key: PoseKey, pose: SE2[WorldFrame, BodyFrame]) -> None:
+    def set_pose(self, key: PoseKey, pose: Pose[S, WorldFrame, BodyFrame]) -> None:
         self._poses[key] = pose
 
-    def set_landmark(self, key: LandmarkKey, landmark: Point2[WorldFrame]) -> None:
+    def set_landmark(self, key: LandmarkKey, landmark: Point[S, WorldFrame]) -> None:
         self._landmarks[key] = landmark
 
     def __contains__(self, key: Key) -> bool:
@@ -89,14 +89,14 @@ class Values:
         return len(self._poses) + len(self._landmarks)
 
     @property
-    def poses(self) -> Mapping[PoseKey, SE2[WorldFrame, BodyFrame]]:
+    def poses(self) -> Mapping[PoseKey, Pose[S, WorldFrame, BodyFrame]]:
         return self._poses
 
     @property
-    def landmarks(self) -> Mapping[LandmarkKey, Point2[WorldFrame]]:
+    def landmarks(self) -> Mapping[LandmarkKey, Point[S, WorldFrame]]:
         return self._landmarks
 
-    def retract(self, deltas: Mapping[Key, Vector]) -> Values:
+    def retract(self, deltas: Mapping[Key, Vector]) -> Values[S]:
         """A new ``Values`` with ``value ⊕ deltas[key]`` for every key in ``deltas``."""
         result = self.copy()
         for key, delta in deltas.items():
@@ -107,8 +107,8 @@ class Values:
                     result.set_landmark(key, self._landmarks[key].oplus(delta))
         return result
 
-    def copy(self) -> Values:
-        result = Values()
+    def copy(self) -> Values[S]:
+        result = Values[S]()
         result._poses = dict(self._poses)
         result._landmarks = dict(self._landmarks)
         return result

@@ -11,9 +11,10 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from slamkit.core.arrays import Mat2, Mat2x3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import WorldFrame
-from slamkit.geometry.point import Point2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
 from slamkit.geometry.ray import Ray
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.probability.covariance import Covariance
@@ -57,9 +58,9 @@ class TriangulatingInitializer(LandmarkInitializer):
         self._iterations = iterations
         self._covariance_inflation = covariance_inflation
 
-    def initialize[A](
-        self, sightings: Sequence[Sighting[A]]
-    ) -> LandmarkInitialization | None:
+    def initialize[S: Space, A](
+        self, sightings: Sequence[Sighting[S, A]]
+    ) -> LandmarkInitialization[S] | None:
         if len(sightings) < self._min_sightings:
             return None
         rays = [s.observation.ray(s.pose) for s in sightings]
@@ -73,23 +74,23 @@ class TriangulatingInitializer(LandmarkInitializer):
         covariance = Matrix(self._covariance_inflation * np.linalg.inv(information))
         return LandmarkInitialization(
             position=point,
-            wrt_pose=Mat2x3(np.zeros((2, 3))),
-            measurement_covariance=Mat2(Covariance.symmetrize(covariance)),
+            wrt_pose=Matrix(np.zeros((point.DOF, sightings[-1].pose.DOF))),
+            measurement_covariance=Covariance.symmetrize(covariance),
         )
 
     @staticmethod
-    def _parallax(rays: Sequence[Ray[WorldFrame]]) -> float:
+    def _parallax[S: Space](rays: Sequence[Ray[S, WorldFrame]]) -> float:
         return max(
             (a.angle_to(b) for a, b in itertools.combinations(rays, 2)), default=0.0
         )
 
-    def _refine[A](
-        self, point: Point2[WorldFrame], sightings: Sequence[Sighting[A]]
-    ) -> Point2[WorldFrame]:
+    def _refine[S: Space, A](
+        self, point: Point[S, WorldFrame], sightings: Sequence[Sighting[S, A]]
+    ) -> Point[S, WorldFrame]:
         """Gauss-Newton on ``Σ ‖zᵢ ⊖ h(xᵢ, l)‖²_Rᵢ`` over the landmark ``l``."""
         for _ in range(self._iterations):
-            information = np.zeros((2, 2))
-            gradient = np.zeros(2)
+            information = np.zeros((point.DOF, point.DOF))
+            gradient = np.zeros(point.DOF)
             for sighting in sightings:
                 lin = sighting.observation.linearize(sighting.pose, point)
                 weighted = lin.wrt_landmark.T @ np.linalg.inv(
@@ -103,11 +104,11 @@ class TriangulatingInitializer(LandmarkInitializer):
                 break
         return point
 
-    def _information[A](
-        self, point: Point2[WorldFrame], sightings: Sequence[Sighting[A]]
+    def _information[S: Space, A](
+        self, point: Point[S, WorldFrame], sightings: Sequence[Sighting[S, A]]
     ) -> Matrix:
         """``Σ Hᵢᵀ (Rᵢ + Hₓ Σₓ Hₓᵀ)⁻¹ Hᵢ`` over the sightings, at ``point``."""
-        information = np.zeros((2, 2))
+        information = np.zeros((point.DOF, point.DOF))
         for sighting in sightings:
             lin = sighting.observation.linearize(sighting.pose, point)
             information += lin.wrt_landmark.T @ np.linalg.solve(
@@ -116,7 +117,9 @@ class TriangulatingInitializer(LandmarkInitializer):
         return Matrix(information)
 
     @staticmethod
-    def _noise[A](sighting: Sighting[A], lin: MeasurementLinearization) -> Matrix:
+    def _noise[S: Space, A](
+        sighting: Sighting[S, A], lin: MeasurementLinearization
+    ) -> Matrix:
         """Reading noise plus the uncertainty of the pose it was read from."""
-        pose_part = Covariance.propagate(lin.wrt_pose, Matrix(sighting.pose_covariance))
+        pose_part = Covariance.propagate(lin.wrt_pose, sighting.pose_covariance)
         return Matrix(lin.noise_covariance + pose_part)

@@ -22,8 +22,9 @@ from dataclasses import dataclass
 
 from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
+from slamkit.core.spaces import Space
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.pose import Pose
 from slamkit.probability.gaussian import GaussianNoise
 from slamkit.sensing.observation import Observation
 
@@ -45,7 +46,7 @@ class LinearizedFactor:
     jacobians: tuple[Matrix, ...]
 
 
-class Factor(ABC):
+class Factor[S: Space](ABC):
     """A residual over ``keys`` with Gaussian ``noise``."""
 
     def __init__(self, keys: tuple[Key, ...], noise: GaussianNoise) -> None:
@@ -61,10 +62,10 @@ class Factor(ABC):
         return self._noise
 
     @abstractmethod
-    def evaluate(self, values: Values) -> tuple[Vector, tuple[Matrix, ...]]:
+    def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         """Unwhitened residual and its Jacobians w.r.t. each key, in ``keys`` order."""
 
-    def linearize(self, values: Values) -> LinearizedFactor:
+    def linearize(self, values: Values[S]) -> LinearizedFactor:
         residual, jacobians = self.evaluate(values)
         return LinearizedFactor(
             keys=self._keys,
@@ -72,36 +73,36 @@ class Factor(ABC):
             jacobians=tuple(self._noise.whiten_jacobian(j) for j in jacobians),
         )
 
-    def error(self, values: Values) -> float:
+    def error(self, values: Values[S]) -> float:
         """``½ ‖r‖²_Σ``."""
         residual, _ = self.evaluate(values)
         whitened = self._noise.whiten(residual)
         return 0.5 * float(whitened @ whitened)
 
 
-class PosePriorFactor(Factor):
+class PosePriorFactor[S: Space](Factor[S]):
     """``r = x ⊖ x̄``: a Gaussian prior on one pose."""
 
     def __init__(
-        self, key: PoseKey, prior: SE2[WorldFrame, BodyFrame], noise: GaussianNoise
+        self, key: PoseKey, prior: Pose[S, WorldFrame, BodyFrame], noise: GaussianNoise
     ) -> None:
         super().__init__((key,), noise)
         self._key = key
         self._prior = prior
 
-    def evaluate(self, values: Values) -> tuple[Vector, tuple[Matrix, ...]]:
+    def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         residual = values[self._key].ominus(self._prior)
-        return residual, (Matrix(SE2.right_jacobian_inverse(residual)),)
+        return residual, (self._prior.right_jacobian_inverse(residual),)
 
 
-class BetweenFactor(Factor):
+class BetweenFactor[S: Space](Factor[S]):
     """``r = (xᵢ⁻¹ ∘ xⱼ) ⊖ Δ``: a measured relative pose between two timesteps."""
 
     def __init__(
         self,
         first: PoseKey,
         second: PoseKey,
-        measured: SE2[BodyFrame, BodyFrame],
+        measured: Pose[S, BodyFrame, BodyFrame],
         noise: GaussianNoise,
     ) -> None:
         super().__init__((first, second), noise)
@@ -109,26 +110,26 @@ class BetweenFactor(Factor):
         self._second = second
         self._measured = measured
 
-    def evaluate(self, values: Values) -> tuple[Vector, tuple[Matrix, ...]]:
+    def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         xi, xj = values[self._first], values[self._second]
         residual = xi.between(xj).ominus(self._measured)
-        jr_inv = SE2.right_jacobian_inverse(residual)
+        jr_inv = self._measured.right_jacobian_inverse(residual)
         wrt_first = -(jr_inv @ xj.between(xi).adjoint())
-        return residual, (Matrix(wrt_first), Matrix(jr_inv))
+        return residual, (Matrix(wrt_first), jr_inv)
 
 
-class LandmarkObservationFactor(Factor):
+class LandmarkObservationFactor[S: Space](Factor[S]):
     """``r = h(x, l) ⊖ z``: one observation of one landmark from one pose."""
 
     def __init__(
-        self, pose: PoseKey, landmark: LandmarkKey, observation: Observation
+        self, pose: PoseKey, landmark: LandmarkKey, observation: Observation[S]
     ) -> None:
         super().__init__((pose, landmark), GaussianNoise(observation.noise_covariance))
         self._pose = pose
         self._landmark = landmark
         self._observation = observation
 
-    def evaluate(self, values: Values) -> tuple[Vector, tuple[Matrix, ...]]:
+    def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         linearization = self._observation.linearize(
             values[self._pose], values[self._landmark]
         )

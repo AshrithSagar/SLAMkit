@@ -19,6 +19,7 @@ from slamkit.core import (
     LandmarkIdAllocator,
     Mat3,
     Matrix,
+    Planar,
     WorldFrame,
 )
 from slamkit.geometry import SE2, Point2
@@ -36,7 +37,7 @@ SENSOR = PointSensor("cart", CartesianModel(0.1, 0.1))
 ORIGIN = SE2[WorldFrame, BodyFrame].identity()
 
 
-class FixedMap(AssociationContext):
+class FixedMap(AssociationContext[Planar]):
     """Landmarks at known, exact positions, seen from the origin with a given
     pose uncertainty (zero by default, so that ``S = R``)."""
 
@@ -54,7 +55,7 @@ class FixedMap(AssociationContext):
         return self._landmarks.keys()
 
     def linearize(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[Planar], landmark_id: LandmarkId
     ) -> MeasurementLinearization:
         return observation.linearize(ORIGIN, self._landmarks[landmark_id])
 
@@ -67,7 +68,7 @@ class FixedMap(AssociationContext):
 
 def observe(
     x: float, y: float, tag: int | None = None
-) -> PointObservation[RelativePosition]:
+) -> PointObservation[Planar, RelativePosition]:
     return PointObservation(
         SENSOR, RelativePosition(x, y), None if tag is None else LandmarkId(tag)
     )
@@ -146,7 +147,9 @@ class TestJointCompatibility:
 
     POSE_COVARIANCE = Covariance.diagonal(0.5, 0.01, 0.001)
 
-    def scene(self) -> tuple[FixedMap, list[PointObservation[RelativePosition]]]:
+    def scene(
+        self,
+    ) -> tuple[FixedMap, list[PointObservation[Planar, RelativePosition]]]:
         context = FixedMap(MAP_LANDMARKS, Mat3(self.POSE_COVARIANCE))
         observations = [observe(x + 0.6, 5.0) for x in (0.0, 1.0, 2.0, 3.0)]
         return context, observations

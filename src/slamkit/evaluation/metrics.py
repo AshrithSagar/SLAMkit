@@ -13,8 +13,9 @@ import numpy as np
 
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.pipeline.dataset import GroundTruth
 from slamkit.pipeline.runner import RunResult
 
@@ -29,7 +30,7 @@ class EvaluationReport:
     position_rmse: float
     """Absolute trajectory error (translation RMSE), in metres."""
     heading_rmse: float
-    """Heading RMSE, in radians."""
+    """Orientation RMSE, in radians: heading in the plane, geodesic angle in space."""
     final_position_error: float
     landmark_rmse: float
     """RMSE over matched landmarks (``nan`` if none were matched)."""
@@ -58,7 +59,9 @@ class Evaluator:
     def __init__(self, match_radius: float | None = None) -> None:
         self._match_radius = match_radius
 
-    def evaluate(self, result: RunResult, truth: GroundTruth) -> EvaluationReport:
+    def evaluate[S: Space](
+        self, result: RunResult[S], truth: GroundTruth[S]
+    ) -> EvaluationReport:
         position_errors, heading_errors = self._trajectory_errors(
             result.trajectory, truth.trajectory
         )
@@ -75,32 +78,29 @@ class Evaluator:
         )
 
     @staticmethod
-    def _trajectory_errors(
-        estimated: Sequence[SE2[WorldFrame, BodyFrame]],
-        true: Sequence[SE2[WorldFrame, BodyFrame]],
+    def _trajectory_errors[S: Space](
+        estimated: Sequence[Pose[S, WorldFrame, BodyFrame]],
+        true: Sequence[Pose[S, WorldFrame, BodyFrame]],
     ) -> tuple[list[float], list[float]]:
         if len(estimated) != len(true):
             raise ValueError(
                 f"trajectory lengths differ: {len(estimated)} vs {len(true)}"
             )
-        errors = [e.ominus(t) for e, t in zip(estimated, true, strict=True)]
-        positions = [
-            math.hypot(e.x - t.x, e.y - t.y)
-            for e, t in zip(estimated, true, strict=True)
-        ]
-        return positions, [abs(float(error[2])) for error in errors]
+        pairs = list(zip(estimated, true, strict=True))
+        positions = [e.position.distance_to(t.position) for e, t in pairs]
+        return positions, [e.angle_to(t) for e, t in pairs]
 
-    def _match_landmarks(
+    def _match_landmarks[S: Space](
         self,
-        estimated: Mapping[LandmarkId, Point2[WorldFrame]],
-        true: Mapping[LandmarkId, Point2[WorldFrame]],
-    ) -> list[tuple[Point2[WorldFrame], Point2[WorldFrame]]]:
+        estimated: Mapping[LandmarkId, Point[S, WorldFrame]],
+        true: Mapping[LandmarkId, Point[S, WorldFrame]],
+    ) -> list[tuple[Point[S, WorldFrame], Point[S, WorldFrame]]]:
         if self._match_radius is None:
             return [
                 (point, true[lid]) for lid, point in estimated.items() if lid in true
             ]
         unclaimed = dict(true)
-        pairs: list[tuple[Point2[WorldFrame], Point2[WorldFrame]]] = []
+        pairs: list[tuple[Point[S, WorldFrame], Point[S, WorldFrame]]] = []
         for point in estimated.values():
             if not unclaimed:
                 break

@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from typingkit.core import RuntimeOptions
 
 from slamkit.core.frames import BodyFrame, WorldFrame
+from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import (
     SlamEstimate,
     SlamEstimator,
     SmoothingSlamEstimator,
 )
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.pose import Pose
 from slamkit.motion.controls import Control
 from slamkit.pipeline.dataset import Dataset
 
@@ -28,20 +29,20 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class RunResult:
-    estimates: tuple[SlamEstimate, ...]
+class RunResult[S: Space]:
+    estimates: tuple[SlamEstimate[S], ...]
     """The estimate after each step (online / filtered)."""
-    trajectory: tuple[SE2[WorldFrame, BodyFrame], ...]
+    trajectory: tuple[Pose[S, WorldFrame, BodyFrame], ...]
     """Initial pose plus one pose per step: the smoothed trajectory for smoothing
     estimators, otherwise the sequence of filtered poses."""
     elapsed_seconds: float
 
     @property
-    def final(self) -> SlamEstimate:
+    def final(self) -> SlamEstimate[S]:
         return self.estimates[-1]
 
 
-class SlamRunner[C: Control]:
+class SlamRunner[S: Space, C: Control]:
     """Feeds a dataset step by step into an estimator.
 
     ``runtime_checks=False`` switches off typingkit's runtime shape/dtype
@@ -52,16 +53,16 @@ class SlamRunner[C: Control]:
     """
 
     def __init__(
-        self, estimator: SlamEstimator[C], runtime_checks: bool = True
+        self, estimator: SlamEstimator[S, C], runtime_checks: bool = True
     ) -> None:
         self._estimator = estimator
         self._runtime_checks = runtime_checks
 
     @property
-    def estimator(self) -> SlamEstimator[C]:
+    def estimator(self) -> SlamEstimator[S, C]:
         return self._estimator
 
-    def run(self, dataset: Dataset[C]) -> RunResult:
+    def run(self, dataset: Dataset[S, C]) -> RunResult[S]:
         with (
             nullcontext()
             if self._runtime_checks
@@ -69,7 +70,7 @@ class SlamRunner[C: Control]:
         ):
             return self._run(dataset)
 
-    def _run(self, dataset: Dataset[C]) -> RunResult:
+    def _run(self, dataset: Dataset[S, C]) -> RunResult[S]:
         start = time.perf_counter()
         initial = self._estimator.estimate()
         estimates = tuple(

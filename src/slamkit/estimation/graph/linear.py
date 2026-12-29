@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping
 import numpy as np
 
 from slamkit.core.arrays import Matrix, Vector
+from slamkit.core.spaces import Space
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.values import Key, Values
 
@@ -27,17 +28,17 @@ __all__ = [
 class Ordering:
     """Assigns each variable a contiguous block of columns."""
 
-    def __init__(self, keys: Iterable[Key]) -> None:
-        self._offsets: dict[Key, int] = {}
+    def __init__(self, sizes: Mapping[Key, int]) -> None:
+        self._blocks: dict[Key, slice[int, int]] = {}
         offset = 0
-        for key in keys:
-            self._offsets[key] = offset
-            offset += key.DOF
+        for key, size in sizes.items():
+            self._blocks[key] = slice(offset, offset + size)
+            offset += size
         self._dim = offset
 
     @classmethod
-    def of(cls, values: Values) -> Ordering:
-        return cls(iter(values))
+    def of[S: Space](cls, values: Values[S]) -> Ordering:
+        return cls({key: values[key].DOF for key in values})
 
     @property
     def dim(self) -> int:
@@ -45,30 +46,29 @@ class Ordering:
 
     @property
     def keys(self) -> Iterable[Key]:
-        return self._offsets.keys()
+        return self._blocks.keys()
 
-    def __getitem__(self, key: Key) -> slice:
-        offset = self._offsets[key]
-        return slice(offset, offset + key.DOF)
+    def __getitem__(self, key: Key) -> slice[int, int]:
+        return self._blocks[key]
 
     def indices(self, *keys: Key) -> list[int]:
         """Flat column indices of ``keys``' blocks, in the given order."""
         return [
             i
             for key in keys
-            for i in range(self._offsets[key], self._offsets[key] + key.DOF)
+            for i in range(self._blocks[key].start, self._blocks[key].stop)
         ]
 
     def split(self, vector: Vector) -> Mapping[Key, Vector]:
         """Cut a full-length vector into per-key blocks."""
-        return {key: Vector(vector[self[key]]) for key in self._offsets}
+        return {key: Vector(vector[block]) for key, block in self._blocks.items()}
 
 
 class NormalEquations:
     """``H δ = -g`` for a graph linearised at ``values``."""
 
-    def __init__(
-        self, graph: FactorGraph, values: Values, ordering: Ordering | None = None
+    def __init__[S: Space](
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> None:
         self._ordering = ordering if ordering is not None else Ordering.of(values)
         n = self._ordering.dim

@@ -1,7 +1,7 @@
 """
 Core
 ====
-Primitive, dependency-free building blocks: typed arrays, frame tags, ids, angles.
+Primitive, dependency-free building blocks: typed arrays, frame and space tags, ids, angles.
 """
 # src/slamkit/core/__init__.py
 
@@ -10,6 +10,7 @@ from slamkit.core.arrays import Float64, Mat2, Mat2x3, Mat3, Matrix, Vec2, Vec3,
 from slamkit.core.frames import BodyFrame, Frame, SensorFrame, WorldFrame
 from slamkit.core.ids import LandmarkId, LandmarkIdAllocator
 from slamkit.core.namespace import Namespace
+from slamkit.core.spaces import Planar, Space, Spatial
 
 __all__ = [
     "Angle",
@@ -23,7 +24,10 @@ __all__ = [
     "Mat3",
     "Matrix",
     "Namespace",
+    "Planar",
     "SensorFrame",
+    "Space",
+    "Spatial",
     "Vec2",
     "Vec3",
     "Vector",

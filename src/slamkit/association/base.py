@@ -30,8 +30,7 @@ import numpy as np
 
 from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
 from slamkit.probability.covariance import Covariance
 from slamkit.probability.gaussian import Innovation
 from slamkit.sensing.observation import MeasurementLinearization, Observation
@@ -72,25 +71,22 @@ type Association = Matched | NewLandmark | Unassociated
 
 
 @dataclass(frozen=True, slots=True)
-class Pairing:
+class Pairing[S: Space]:
     """A hypothesised correspondence: ``observation`` is of ``landmark_id``."""
 
-    observation: Observation
+    observation: Observation[S]
     landmark_id: LandmarkId
 
 
-class AssociationContext(ABC):
+class AssociationContext[S: Space](ABC):
     """An estimator's current map, as seen by a data associator."""
-
-    POSE_DOF = SE2.DOF
-    LANDMARK_DOF = Point2.DOF
 
     @abstractmethod
     def landmark_ids(self) -> Collection[LandmarkId]: ...
 
     @abstractmethod
     def linearize(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> MeasurementLinearization:
         """Linearise ``observation`` as if it were of ``landmark_id``, at the
         current estimate."""
@@ -100,34 +96,33 @@ class AssociationContext(ABC):
         """Joint covariance of ``[pose, landmark₁, …, landmarkₖ]``, in that order."""
 
     def innovation(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> Innovation:
         """``z ⊖ ẑ`` and its covariance ``S`` if ``observation`` were of ``landmark_id``."""
         return self.joint_innovation([Pairing(observation, landmark_id)])
 
-    def joint_innovation(self, pairings: Sequence[Pairing]) -> Innovation:
+    def joint_innovation(self, pairings: Sequence[Pairing[S]]) -> Innovation:
         """The stacked innovation of several pairings and its full covariance
         ``S = H Σ Hᵀ + R``, whose off-diagonal blocks carry the correlations
         induced by the shared pose and by shared landmarks."""
         if not pairings:
             raise ValueError("at least one pairing is required")
         landmarks = list(dict.fromkeys(p.landmark_id for p in pairings))
-        column = {
-            lid: self.POSE_DOF + i * self.LANDMARK_DOF
-            for i, lid in enumerate(landmarks)
-        }
         linearizations = [
             self.linearize(p.observation, p.landmark_id) for p in pairings
         ]
+        pose_dof = linearizations[0].wrt_pose.shape[1]
+        landmark_dof = linearizations[0].wrt_landmark.shape[1]
+        column = {lid: pose_dof + i * landmark_dof for i, lid in enumerate(landmarks)}
         rows = sum(lin.dim for lin in linearizations)
-        jacobian = np.zeros((rows, self.POSE_DOF + self.LANDMARK_DOF * len(landmarks)))
+        jacobian = np.zeros((rows, pose_dof + landmark_dof * len(landmarks)))
         noise = np.zeros((rows, rows))
         row = 0
         for pairing, lin in zip(pairings, linearizations, strict=True):
             block = slice(row, row + lin.dim)
             start = column[pairing.landmark_id]
-            jacobian[block, : self.POSE_DOF] = lin.wrt_pose
-            jacobian[block, start : start + self.LANDMARK_DOF] = lin.wrt_landmark
+            jacobian[block, :pose_dof] = lin.wrt_pose
+            jacobian[block, start : start + landmark_dof] = lin.wrt_landmark
             noise[block, block] = lin.noise_covariance
             row += lin.dim
         s = Covariance.propagate(Matrix(jacobian), self.covariance(landmarks)) + noise
@@ -139,6 +134,6 @@ class DataAssociator(ABC):
     """Maps a batch of simultaneous observations to associations, one per observation."""
 
     @abstractmethod
-    def associate(
-        self, observations: Sequence[Observation], context: AssociationContext
+    def associate[S: Space](
+        self, observations: Sequence[Observation[S]], context: AssociationContext[S]
     ) -> list[Association]: ...

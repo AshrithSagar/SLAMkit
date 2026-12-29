@@ -15,9 +15,10 @@ from collections.abc import Collection, Sequence
 import numpy as np
 
 from slamkit.association.base import DataAssociator
-from slamkit.core.arrays import Mat3, Matrix
+from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
+from slamkit.core.spaces import Space
 from slamkit.estimation.estimator import (
     MapHypothesis,
     SlamEstimate,
@@ -25,6 +26,7 @@ from slamkit.estimation.estimator import (
 )
 from slamkit.estimation.graph.factors import (
     BetweenFactor,
+    Factor,
     LandmarkObservationFactor,
     PosePriorFactor,
 )
@@ -36,7 +38,7 @@ from slamkit.estimation.graph.optimizers import (
     Optimizer,
 )
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.pose import Pose
 from slamkit.initialization.base import LandmarkInitializer, Sighting
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
@@ -52,7 +54,9 @@ __all__ = [
 ]
 
 
-class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
+class GraphSlam[S: Space, C: Control](
+    SmoothingSlamEstimator[S, C], MapHypothesis[S, PoseKey]
+):
     """Incremental-batch GraphSLAM, composed from a motion model, a data
     associator and a nonlinear optimiser.
 
@@ -63,11 +67,11 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
 
     def __init__(
         self,
-        motion_model: MotionModel[C],
+        motion_model: MotionModel[S, C],
         associator: DataAssociator,
         optimizer: Optimizer | None = None,
-        initial_pose: SE2[WorldFrame, BodyFrame] | None = None,
-        prior_covariance: Mat3 | None = None,
+        initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
+        prior_covariance: Matrix | None = None,
         optimize_every: int = 1,
         initializer: LandmarkInitializer | None = None,
     ) -> None:
@@ -79,33 +83,33 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
         self._optimizer = optimizer if optimizer is not None else LevenbergMarquardt()
         self._optimize_every = optimize_every
         self._updates = 0
-        self._graph = FactorGraph()
-        self._values = Values()
+        self._graph = FactorGraph[S]()
+        self._values = Values[S]()
         self._current = PoseKey(0)
         self._marginals: NormalEquations | None = None
 
-        pose = (
+        pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
             if initial_pose is not None
-            else SE2[WorldFrame, BodyFrame].identity()
+            else motion_model.geometry.identity()
         )
         prior = (
-            prior_covariance if prior_covariance is not None else Mat3(np.eye(3) * 1e-6)
+            prior_covariance
+            if prior_covariance is not None
+            else Matrix(np.eye(pose.DOF) * 1e-6)
         )
         self._values.set_pose(self._current, pose)
-        self._add_factor(
-            PosePriorFactor(self._current, pose, GaussianNoise(Matrix(prior)))
-        )
+        self._add_factor(PosePriorFactor(self._current, pose, GaussianNoise(prior)))
 
     @property
-    def graph(self) -> FactorGraph:
+    def graph(self) -> FactorGraph[S]:
         return self._graph
 
     @property
-    def values(self) -> Values:
+    def values(self) -> Values[S]:
         return self._values
 
-    def optimize(self) -> OptimizationResult:
+    def optimize(self) -> OptimizationResult[S]:
         result = self._optimizer.optimize(self._graph, self._values)
         self._values = result.values
         self._marginals = None
@@ -117,16 +121,16 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
         previous, self._current = self._current, PoseKey(self._current.index + 1)
         increment = self._motion_model.increment(control)
         self._values.set_pose(self._current, self._values[previous] @ increment)
-        noise = GaussianNoise(Matrix(self._motion_model.increment_covariance(control)))
+        noise = GaussianNoise(self._motion_model.increment_covariance(control))
         self._add_factor(BetweenFactor(previous, self._current, increment, noise))
 
-    def update(self, observations: Sequence[Observation]) -> None:
+    def update(self, observations: Sequence[Observation[S]]) -> None:
         self.assimilate(observations, self._associator)
         self._updates += 1
         if self._optimize_every and self._updates % self._optimize_every == 0:
             self.optimize()
 
-    def estimate(self) -> SlamEstimate:
+    def estimate(self) -> SlamEstimate[S]:
         return SlamEstimate(
             pose=self._values[self._current],
             landmarks={
@@ -134,7 +138,7 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
             },
         )
 
-    def trajectory(self) -> Sequence[SE2[WorldFrame, BodyFrame]]:
+    def trajectory(self) -> Sequence[Pose[S, WorldFrame, BodyFrame]]:
         return [self._values[PoseKey(i)] for i in range(self._current.index + 1)]
 
     # ── MapHypothesis ─────────────────────────────────────────────────────────
@@ -144,20 +148,21 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
         return self._current
 
     @property
-    def current_pose_covariance(self) -> Mat3:
+    def current_pose_covariance(self) -> Matrix:
         # Only an initial value is derived from sightings here; the factors added
         # for every sighting carry the exact pose coupling. Skip the marginal.
-        return Mat3(np.zeros((3, 3)))
+        dof = self.current_pose.DOF
+        return Matrix(np.zeros((dof, dof)))
 
     @property
-    def current_pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def current_pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._values[self._current]
 
     def landmark_ids(self) -> Collection[LandmarkId]:
         return [key.landmark_id for key in self._values.landmarks]
 
     def linearize(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> MeasurementLinearization:
         return observation.linearize(
             self._values[self._current], self._values[LandmarkKey(landmark_id)]
@@ -169,7 +174,7 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
         )
 
     def update_landmark(
-        self, observation: Observation, landmark_id: LandmarkId
+        self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         self._add_factor(
             LandmarkObservationFactor(
@@ -180,8 +185,8 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
     def add_landmark(
         self,
         landmark_id: LandmarkId,
-        initialization: LandmarkInitialization,
-        sightings: Sequence[Sighting[PoseKey]],
+        initialization: LandmarkInitialization[S],
+        sightings: Sequence[Sighting[S, PoseKey]],
     ) -> None:
         """Insert the landmark, constrained by *every* sighting from the pose it
         was made at -- essential when one sighting alone (a bearing) cannot fix it."""
@@ -194,9 +199,7 @@ class GraphSlam[C: Control](SmoothingSlamEstimator[C], MapHypothesis[PoseKey]):
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    def _add_factor(
-        self, factor: PosePriorFactor | BetweenFactor | LandmarkObservationFactor
-    ) -> None:
+    def _add_factor(self, factor: Factor[S]) -> None:
         self._graph.add(factor)
         self._marginals = None
 

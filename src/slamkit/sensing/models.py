@@ -3,33 +3,36 @@ Point measurement models
 ========================
 The sensor-specific part of observing a point landmark, and nothing else.
 
-A ``PointMeasurementModel[M]`` only knows how a point *already expressed in the
+A ``PointMeasurementModel[S, M]`` only knows how a point *already expressed in the
 sensor's frame* maps to a reading ``M``:
 
-    project   : Point2[SensorFrame] → M          (with ∂M/∂p)
-    direction : M → unit vector in SensorFrame   (the ray the reading allows)
+    project   : Point[S, SensorFrame] → M      (with ∂M/∂p)
+    direction : M → unit vector in SensorFrame (the ray the reading allows)
 
-An ``InvertiblePointMeasurementModel[M]`` additionally recovers the point from
+An ``InvertiblePointMeasurementModel[S, M]`` additionally recovers the point from
 a single reading -- range-bearing and cartesian sensors can, a bearing-only
 sensor cannot:
 
-    unproject : M → Point2[SensorFrame]          (with ∂p/∂M)
+    unproject : M → Point[S, SensorFrame]      (with ∂p/∂M)
 
 Robot pose, extrinsic calibration and the chain rule through them are handled
 once, generically, by ``PointSensor``. Adding a new point sensor therefore means
-writing these few small functions -- no SE(2) Jacobians, no estimator changes.
+writing these few small functions -- no pose Jacobians, no estimator changes.
 """
 # src/slamkit/sensing/models.py
 
 import math
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from typing import Any
 
 import numpy as np
 
-from slamkit.core.arrays import Matrix, Vec2
+from slamkit.core.arrays import Matrix, Vec2, Vector
 from slamkit.core.frames import SensorFrame
-from slamkit.geometry.point import Point2
+from slamkit.core.spaces import Planar, Space
+from slamkit.geometry.point import Point, Point2
+from slamkit.geometry.pose import Situated
+from slamkit.geometry.se2 import InPlane
 from slamkit.probability.covariance import Covariance
 from slamkit.sensing.measurement import (
     Bearing,
@@ -47,8 +50,8 @@ __all__ = [
 ]
 
 
-class PointMeasurementModel[M: Measurement[Any]](ABC):
-    """``h: Point2[SensorFrame] → M`` with additive Gaussian noise of covariance ``R``."""
+class PointMeasurementModel[S: Space, M: Measurement[Any]](Situated[S]):
+    """``h: Point[S, SensorFrame] → M`` with additive Gaussian noise of covariance ``R``."""
 
     def __init__(self, covariance: Matrix) -> None:
         Covariance.validate(covariance, covariance.shape[0])
@@ -64,47 +67,51 @@ class PointMeasurementModel[M: Measurement[Any]](ABC):
         return self._covariance.shape[0]
 
     @abstractmethod
-    def project(self, point: Point2[SensorFrame]) -> M:
+    def project(self, point: Point[S, SensorFrame]) -> M:
         """``z = h(p)``."""
 
     @abstractmethod
-    def project_jacobian(self, point: Point2[SensorFrame]) -> Matrix:
-        """``∂h/∂p``, shape ``(dim, 2)``."""
+    def project_jacobian(self, point: Point[S, SensorFrame]) -> Matrix:
+        """``∂h/∂p``, shape ``(dim, point DOF)``."""
 
     @abstractmethod
-    def direction(self, measurement: M) -> Vec2:
+    def direction(self, measurement: M) -> Vector:
         """The unit direction, in the sensor frame, along which the point lies."""
 
 
-class InvertiblePointMeasurementModel[M: Measurement[Any]](PointMeasurementModel[M]):
+class InvertiblePointMeasurementModel[S: Space, M: Measurement[Any]](
+    PointMeasurementModel[S, M]
+):
     """A point model whose single reading determines the point."""
 
     @abstractmethod
-    def unproject(self, measurement: M) -> Point2[SensorFrame]:
+    def unproject(self, measurement: M) -> Point[S, SensorFrame]:
         """``p = h⁻¹(z)``."""
 
     @abstractmethod
     def unproject_jacobian(self, measurement: M) -> Matrix:
-        """``∂h⁻¹/∂z``, shape ``(2, dim)``."""
+        """``∂h⁻¹/∂z``, shape ``(point DOF, dim)``."""
 
-    def direction(self, measurement: M) -> Vec2:
+    def direction(self, measurement: M) -> Vector:
         point = self.unproject(measurement).to_vector()
-        return Vec2(point / np.linalg.norm(point))
+        return Vector(point / np.linalg.norm(point))
 
 
-class RangeBearingModel(InvertiblePointMeasurementModel[RangeBearing]):
+class RangeBearingModel(InPlane, InvertiblePointMeasurementModel[Planar, RangeBearing]):
     """Polar coordinates of the point: the classic EKF-SLAM landmark sensor."""
 
     def __init__(self, range_std: float, bearing_std: float) -> None:
         super().__init__(Covariance.diagonal(range_std, bearing_std))
 
-    def project(self, point: Point2[SensorFrame]) -> RangeBearing:
-        return RangeBearing(math.hypot(point.x, point.y), math.atan2(point.y, point.x))
+    def project(self, point: Point[Planar, SensorFrame]) -> RangeBearing:
+        p = Point2.of(point)
+        return RangeBearing(math.hypot(p.x, p.y), math.atan2(p.y, p.x))
 
-    def project_jacobian(self, point: Point2[SensorFrame]) -> Matrix:
-        q = point.x**2 + point.y**2
+    def project_jacobian(self, point: Point[Planar, SensorFrame]) -> Matrix:
+        p = Point2.of(point)
+        q = p.x**2 + p.y**2
         r = math.sqrt(q)
-        return Matrix([[point.x / r, point.y / r], [-point.y / q, point.x / q]])
+        return Matrix([[p.x / r, p.y / r], [-p.y / q, p.x / q]])
 
     def unproject(self, measurement: RangeBearing) -> Point2[SensorFrame]:
         r, b = measurement.range, measurement.bearing
@@ -116,16 +123,18 @@ class RangeBearingModel(InvertiblePointMeasurementModel[RangeBearing]):
         return Matrix([[c, -r * s], [s, r * c]])
 
 
-class CartesianModel(InvertiblePointMeasurementModel[RelativePosition]):
+class CartesianModel(
+    InPlane, InvertiblePointMeasurementModel[Planar, RelativePosition]
+):
     """The point's coordinates themselves, with independent per-axis noise."""
 
     def __init__(self, x_std: float, y_std: float) -> None:
         super().__init__(Covariance.diagonal(x_std, y_std))
 
-    def project(self, point: Point2[SensorFrame]) -> RelativePosition:
-        return RelativePosition(point.x, point.y)
+    def project(self, point: Point[Planar, SensorFrame]) -> RelativePosition:
+        return RelativePosition.from_vector(point.to_vector())
 
-    def project_jacobian(self, point: Point2[SensorFrame]) -> Matrix:
+    def project_jacobian(self, point: Point[Planar, SensorFrame]) -> Matrix:
         return Matrix([[1.0, 0.0], [0.0, 1.0]])
 
     def unproject(self, measurement: RelativePosition) -> Point2[SensorFrame]:
@@ -135,19 +144,21 @@ class CartesianModel(InvertiblePointMeasurementModel[RelativePosition]):
         return Matrix([[1.0, 0.0], [0.0, 1.0]])
 
 
-class BearingModel(PointMeasurementModel[Bearing]):
+class BearingModel(InPlane, PointMeasurementModel[Planar, Bearing]):
     """Direction only. Not invertible: landmarks seen by this sensor alone must
     be triangulated from several viewpoints (see ``slamkit.initialization``)."""
 
     def __init__(self, bearing_std: float) -> None:
         super().__init__(Covariance.diagonal(bearing_std))
 
-    def project(self, point: Point2[SensorFrame]) -> Bearing:
-        return Bearing(math.atan2(point.y, point.x))
+    def project(self, point: Point[Planar, SensorFrame]) -> Bearing:
+        p = Point2.of(point)
+        return Bearing(math.atan2(p.y, p.x))
 
-    def project_jacobian(self, point: Point2[SensorFrame]) -> Matrix:
-        q = point.x**2 + point.y**2
-        return Matrix([[-point.y / q, point.x / q]])
+    def project_jacobian(self, point: Point[Planar, SensorFrame]) -> Matrix:
+        p = Point2.of(point)
+        q = p.x**2 + p.y**2
+        return Matrix([[-p.y / q, p.x / q]])
 
     def direction(self, measurement: Bearing) -> Vec2:
         return Vec2([math.cos(measurement.angle), math.sin(measurement.angle)])

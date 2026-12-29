@@ -1,39 +1,69 @@
 """
-Point2
+Points
 ======
-A frame-tagged 2D point.
+Frame-tagged points, in the plane or in space.
 """
 # src/slamkit/geometry/point.py
 
 import math
-from dataclasses import dataclass, replace
+from abc import abstractmethod
+from dataclasses import dataclass
 from typing import ClassVar, Self
 
 from slamkit.core.arrays import Vec2, Vector
 from slamkit.core.frames import Frame
+from slamkit.core.spaces import Planar, Space
 from slamkit.geometry.manifold import Manifold
 
 __all__ = [
+    "Point",
     "Point2",
 ]
 
 
-@dataclass(frozen=True, slots=True)
-class Point2[F: Frame](Manifold["Point2[F]"]):
-    """A point ``(x, y)`` expressed in frame ``F``.
+class Point[S: Space, F: Frame](Manifold["Point[S, F]"]):
+    """A point of space ``S`` expressed in frame ``F``.
 
-    ``Point2[WorldFrame]`` and ``Point2[SensorFrame]`` are distinct types; the
-    only way to move a point between frames is through an ``SE2`` transform
-    whose frame parameters line up.
+    ``Point[S, WorldFrame]`` and ``Point[S, SensorFrame]`` are distinct types; the
+    only way to move a point between frames is through a ``Pose`` whose frame
+    parameters line up.
     """
+
+    __slots__ = ()
+
+    @abstractmethod
+    def to_vector(self) -> Vector:
+        """The coordinates, in axis order."""
+
+    @classmethod
+    @abstractmethod
+    def from_vector(cls, vector: Vector) -> Self: ...
+
+    def ominus(self, other: Point[S, F]) -> Vector:
+        return Vector(self.to_vector() - other.to_vector())
+
+    def distance_to(self, other: Point[S, F]) -> float:
+        return math.hypot(*self.ominus(other))
+
+
+@dataclass(frozen=True, slots=True)
+class Point2[F: Frame](Point[Planar, F]):
+    """A point ``(x, y)`` of the plane expressed in frame ``F``."""
 
     x: float
     y: float
 
     DOF: ClassVar[int] = 2
 
+    @staticmethod
+    def of[G: Frame](point: Point[Planar, G]) -> Point2[G]:
+        """``point`` with its coordinates by name. See ``SE2.of``."""
+        if isinstance(point, Point2):
+            return point
+        return Point2[G].from_vector(point.to_vector())
+
     @classmethod
-    def from_vector(cls, vector: Vector) -> Point2[F]:
+    def from_vector(cls, vector: Vector) -> Self:
         if vector.shape != (2,):
             raise ValueError(f"Point2 expects a 2-vector, got shape {vector.shape}")
         return cls(float(vector[0]), float(vector[1]))
@@ -42,10 +72,4 @@ class Point2[F: Frame](Manifold["Point2[F]"]):
         return Vec2([self.x, self.y])
 
     def oplus(self, delta: Vector) -> Self:
-        return replace(self, x=self.x + float(delta[0]), y=self.y + float(delta[1]))
-
-    def ominus(self, other: Point2[F]) -> Vector:
-        return Vector([self.x - other.x, self.y - other.y])
-
-    def distance_to(self, other: Point2[F]) -> float:
-        return math.hypot(self.x - other.x, self.y - other.y)
+        return type(self)(self.x + float(delta[0]), self.y + float(delta[1]))

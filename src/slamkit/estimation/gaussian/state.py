@@ -8,9 +8,9 @@ how the state grows, and how a tangent-space correction is applied. The
 filter equations live in ``GaussianSlam``; how they are linearised lives in a
 ``Linearizer``.
 
-The pose is kept on SE(2) and the covariance in its (right) tangent space, so
-this is an error-state filter: corrections are retracted with ``⊕`` rather
-than added to an ``[x, y, θ]`` vector.
+The pose is kept on its manifold and the covariance in its (right) tangent
+space, so this is an error-state filter: corrections are retracted with ``⊕``
+rather than added to a parameter vector.
 """
 # src/slamkit/estimation/gaussian/state.py
 
@@ -18,11 +18,12 @@ from collections.abc import Collection, Mapping, Sequence
 
 import numpy as np
 
-from slamkit.core.arrays import Mat2, Mat3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.motion.model import MotionLinearization
 from slamkit.probability.covariance import Covariance
 from slamkit.sensing.observation import LandmarkInitialization, MeasurementLinearization
@@ -32,29 +33,28 @@ __all__ = [
 ]
 
 
-class GaussianSlamState:
-    """Mean (pose on SE(2), landmarks in the plane) and joint covariance."""
+class GaussianSlamState[S: Space]:
+    """Mean (a pose and landmark positions) and joint covariance."""
 
-    POSE_DOF = SE2.DOF
-    LANDMARK_DOF = Point2.DOF
-    POSE = slice(0, POSE_DOF)
-
-    def __init__(self, pose: SE2[WorldFrame, BodyFrame], pose_covariance: Mat3) -> None:
-        Covariance.validate(pose_covariance, self.POSE_DOF)
-        self._pose: SE2[WorldFrame, BodyFrame] = pose
-        self._landmarks: dict[LandmarkId, Point2[WorldFrame]] = {}
-        self._offsets: dict[LandmarkId, int] = {}
+    def __init__(
+        self, pose: Pose[S, WorldFrame, BodyFrame], pose_covariance: Matrix
+    ) -> None:
+        Covariance.validate(pose_covariance, pose.DOF)
+        self._pose: Pose[S, WorldFrame, BodyFrame] = pose
+        self._landmarks: dict[LandmarkId, Point[S, WorldFrame]] = {}
+        self._pose_block = slice(0, pose.DOF)
+        self._blocks: dict[LandmarkId, slice[int, int]] = {}
         self._covariance: Matrix = Matrix(pose_covariance, dtype=np.float64)
 
     # ── Read access ───────────────────────────────────────────────────────────
 
     @property
-    def pose(self) -> SE2[WorldFrame, BodyFrame]:
+    def pose(self) -> Pose[S, WorldFrame, BodyFrame]:
         return self._pose
 
     @property
-    def pose_covariance(self) -> Mat3:
-        return Mat3(self._covariance[self.POSE, self.POSE])
+    def pose_covariance(self) -> Matrix:
+        return Matrix(self._covariance[self._pose_block, self._pose_block])
 
     @property
     def covariance(self) -> Matrix:
@@ -65,29 +65,26 @@ class GaussianSlamState:
         return self._covariance.shape[0]
 
     @property
-    def landmarks(self) -> Mapping[LandmarkId, Point2[WorldFrame]]:
+    def landmarks(self) -> Mapping[LandmarkId, Point[S, WorldFrame]]:
         return dict(self._landmarks)
 
     def landmark_ids(self) -> Collection[LandmarkId]:
         return self._landmarks.keys()
 
-    def landmark(self, landmark_id: LandmarkId) -> Point2[WorldFrame]:
+    def landmark(self, landmark_id: LandmarkId) -> Point[S, WorldFrame]:
         return self._landmarks[landmark_id]
 
-    def landmark_covariance(self, landmark_id: LandmarkId) -> Mat2:
+    def landmark_covariance(self, landmark_id: LandmarkId) -> Matrix:
         block = self.block(landmark_id)
-        return Mat2(self._covariance[block, block])
+        return Matrix(self._covariance[block, block])
 
-    def block(self, landmark_id: LandmarkId) -> slice:
-        offset = self._offsets[landmark_id]
-        return slice(offset, offset + self.LANDMARK_DOF)
+    def block(self, landmark_id: LandmarkId) -> slice[int, int]:
+        return self._blocks[landmark_id]
 
     def joint_covariance(self, landmark_ids: Sequence[LandmarkId]) -> Matrix:
         """The marginal covariance of ``[pose, landmark₁, …, landmarkₖ]``."""
-        indices = list(range(self.POSE_DOF))
-        for landmark_id in landmark_ids:
-            offset = self._offsets[landmark_id]
-            indices.extend(range(offset, offset + self.LANDMARK_DOF))
+        blocks = (self._pose_block, *(self._blocks[lid] for lid in landmark_ids))
+        indices = [i for block in blocks for i in range(block.start, block.stop)]
         return Matrix(self._covariance[np.ix_(indices, indices)])
 
     def embed(
@@ -95,45 +92,46 @@ class GaussianSlamState:
     ) -> Matrix:
         """Scatter an observation's pose/landmark Jacobians into a full-width ``H``."""
         jacobian = np.zeros((linearization.innovation.shape[0], self.dim))
-        jacobian[:, self.POSE] = linearization.wrt_pose
+        jacobian[:, self._pose_block] = linearization.wrt_pose
         jacobian[:, self.block(landmark_id)] = linearization.wrt_landmark
         return Matrix(jacobian)
 
     # ── Mutation ──────────────────────────────────────────────────────────────
 
-    def propagate(self, motion: MotionLinearization) -> None:
+    def propagate(self, motion: MotionLinearization[S]) -> None:
         """``x ← g(x, u)``; ``P_xx ← F P_xx Fᵀ + Q``, ``P_xm ← F P_xm``. Landmarks are static."""
         f, p = motion.wrt_pose, self._covariance
-        p[self.POSE, :] = f @ p[self.POSE, :]
-        p[:, self.POSE] = p[:, self.POSE] @ f.T
-        p[self.POSE, self.POSE] += motion.noise_covariance
+        p[self._pose_block, :] = f @ p[self._pose_block, :]
+        p[:, self._pose_block] = p[:, self._pose_block] @ f.T
+        p[self._pose_block, self._pose_block] += motion.noise_covariance
         self._covariance = Covariance.symmetrize(p)
         self._pose = motion.predicted
 
     def augment(
-        self, landmark_id: LandmarkId, initialization: LandmarkInitialization
+        self, landmark_id: LandmarkId, initialization: LandmarkInitialization[S]
     ) -> None:
         """Append a landmark, correlated with everything through the current pose."""
         if landmark_id in self._landmarks:
             raise KeyError(f"landmark {landmark_id} is already in the state")
         n = self.dim
+        own_block = slice(n, n + initialization.position.DOF)
         jx = initialization.wrt_pose
-        cross = jx @ self._covariance[self.POSE, :]
+        cross = jx @ self._covariance[self._pose_block, :]
         own = initialization.covariance(self.pose_covariance)
-        grown = np.zeros((n + self.LANDMARK_DOF, n + self.LANDMARK_DOF))
+        grown = np.zeros((own_block.stop, own_block.stop))
         grown[:n, :n] = self._covariance
         grown[n:, :n] = cross
         grown[:n, n:] = cross.T
         grown[n:, n:] = own
         self._covariance = Covariance.symmetrize(Matrix(grown))
         self._landmarks[landmark_id] = initialization.position
-        self._offsets[landmark_id] = n
+        self._blocks[landmark_id] = own_block
 
     def correct(self, delta: Vector, covariance: Matrix) -> None:
         """Retract a tangent-space correction and replace the covariance."""
         if delta.shape != (self.dim,) or covariance.shape != (self.dim, self.dim):
             raise ValueError("correction does not match the state dimension")
-        self._pose = self._pose.oplus(Vector(delta[self.POSE]))
+        self._pose = self._pose.oplus(Vector(delta[self._pose_block]))
         for landmark_id, landmark in self._landmarks.items():
             self._landmarks[landmark_id] = landmark.oplus(
                 Vector(delta[self.block(landmark_id)])

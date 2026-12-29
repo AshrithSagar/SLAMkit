@@ -19,6 +19,7 @@ from slamkit.association.base import (
     Unassociated,
 )
 from slamkit.core.ids import LandmarkId, LandmarkIdAllocator
+from slamkit.core.spaces import Space
 from slamkit.probability.chi_square import ChiSquare
 from slamkit.sensing.observation import Observation
 
@@ -47,14 +48,14 @@ class _Score:
         return (self.pairings, -self.distance) > (other.pairings, -other.distance)
 
 
-class _BranchAndBound:
+class _BranchAndBound[S: Space]:
     """One search over the interpretation tree of a batch of observations."""
 
     def __init__(
         self,
-        observations: Sequence[Observation],
+        observations: Sequence[Observation[S]],
         candidates: Sequence[Sequence[_Candidate]],
-        context: AssociationContext,
+        context: AssociationContext[S],
         confidence: float,
     ) -> None:
         self._observations = observations
@@ -141,8 +142,8 @@ class JointCompatibility(DataAssociator):
         self._new_landmark_confidence = new_landmark_confidence
         self._allocator = allocator if allocator is not None else LandmarkIdAllocator()
 
-    def associate(
-        self, observations: Sequence[Observation], context: AssociationContext
+    def associate[S: Space](
+        self, observations: Sequence[Observation[S]], context: AssociationContext[S]
     ) -> list[Association]:
         candidates: list[list[_Candidate]] = []
         nearest: list[float] = []
@@ -176,7 +177,7 @@ class JointCompatibility(DataAssociator):
                 )
         return associations
 
-    def _new_landmark_threshold(self, observation: Observation) -> float:
+    def _new_landmark_threshold[S: Space](self, observation: Observation[S]) -> float:
         return ChiSquare.quantile(
             self._new_landmark_confidence, observation.noise_covariance.shape[0]
         )

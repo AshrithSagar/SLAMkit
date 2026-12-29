@@ -15,6 +15,7 @@ from slamkit.association.base import (
     Unassociated,
 )
 from slamkit.core.ids import LandmarkId
+from slamkit.core.spaces import Space
 from slamkit.sensing.observation import Observation
 
 __all__ = [
@@ -30,8 +31,8 @@ class KnownCorrespondence(DataAssociator):
     since estimators apply associations in order.
     """
 
-    def associate(
-        self, observations: Sequence[Observation], context: AssociationContext
+    def associate[S: Space](
+        self, observations: Sequence[Observation[S]], context: AssociationContext[S]
     ) -> list[Association]:
         known: set[LandmarkId] = set(context.landmark_ids())
         associations: list[Association] = []

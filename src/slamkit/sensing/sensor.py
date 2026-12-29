@@ -17,12 +17,13 @@ from typing import Any
 
 import numpy as np
 
-from slamkit.core.arrays import Mat2, Mat2x3, Matrix, Vec2, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, SensorFrame, WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.geometry.point import Point2
+from slamkit.core.spaces import Space
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.geometry.ray import Ray
-from slamkit.geometry.se2 import SE2
 from slamkit.probability.covariance import Covariance
 from slamkit.probability.gaussian import Gaussian
 from slamkit.sensing.measurement import Measurement
@@ -52,14 +53,15 @@ class SensingRange:
     max_range: float = math.inf
     min_range: float = 0.0
     field_of_view: float = 2.0 * math.pi
-    """Total angular width, centred on the sensor's +x axis."""
+    """Total angular width, centred on the sensor's +x axis. In space, the opening
+    angle of a cone around it."""
 
-    def contains(self, point: Point2[SensorFrame]) -> bool:
-        distance = math.hypot(point.x, point.y)
-        bearing = math.atan2(point.y, point.x)
+    def contains[S: Space](self, point: Point[S, SensorFrame]) -> bool:
+        forward, *sideways = point.to_vector()
+        off_axis = math.atan2(math.hypot(*sideways), forward)
         return (
-            self.min_range <= distance <= self.max_range
-            and abs(bearing) <= self.field_of_view / 2.0
+            self.min_range <= math.hypot(forward, *sideways) <= self.max_range
+            and off_axis <= self.field_of_view / 2.0
         )
 
 
@@ -72,7 +74,7 @@ class MeasurementPrediction[M: Measurement[Any]]:
     wrt_landmark: Matrix
 
 
-class Sensor(ABC):
+class Sensor[S: Space](ABC):
     """Anything that can produce landmark observations from a (true) robot pose.
 
     This is the measurement-type-erased face of a sensor used by simulators
@@ -86,30 +88,28 @@ class Sensor(ABC):
     @abstractmethod
     def observe(
         self,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         tag: LandmarkId | None,
         rng: np.random.Generator,
-    ) -> Observation | None:
+    ) -> Observation[S] | None:
         """A noisy observation of ``landmark``, or ``None`` if it is not visible."""
 
 
-class PointSensor[M: Measurement[Any]](Sensor):
+class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
     """A sensor that observes point landmarks through a ``PointMeasurementModel[M]``."""
 
     def __init__(
         self,
         name: str,
-        model: PointMeasurementModel[M],
-        extrinsic: SE2[BodyFrame, SensorFrame] | None = None,
+        model: PointMeasurementModel[S, M],
+        extrinsic: Pose[S, BodyFrame, SensorFrame] | None = None,
         sensing_range: SensingRange | None = None,
     ) -> None:
         self._name = name
         self._model = model
-        self._extrinsic = (
-            extrinsic
-            if extrinsic is not None
-            else SE2[BodyFrame, SensorFrame].identity()
+        self._extrinsic: Pose[S, BodyFrame, SensorFrame] = (
+            extrinsic if extrinsic is not None else model.geometry.identity()
         )
         self._sensing_range = (
             sensing_range if sensing_range is not None else SensingRange()
@@ -120,27 +120,27 @@ class PointSensor[M: Measurement[Any]](Sensor):
         return self._name
 
     @property
-    def model(self) -> PointMeasurementModel[M]:
+    def model(self) -> PointMeasurementModel[S, M]:
         return self._model
 
     @property
-    def extrinsic(self) -> SE2[BodyFrame, SensorFrame]:
+    def extrinsic(self) -> Pose[S, BodyFrame, SensorFrame]:
         return self._extrinsic
 
     def in_sensor_frame(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
-    ) -> Point2[SensorFrame]:
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
+    ) -> Point[S, SensorFrame]:
         """``T_bs⁻¹ T_wb⁻¹ l``: the landmark as this sensor sees it."""
         return (pose @ self._extrinsic).inverse_transform(landmark)
 
     def predict_measurement(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> M:
         """``ẑ = h(x, l)`` alone, without Jacobians."""
         return self._model.project(self.in_sensor_frame(pose, landmark))
 
     def predict(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> MeasurementPrediction[M]:
         """``ẑ = h(T_bs⁻¹ T_wb⁻¹ l)``, chaining Jacobians through both transforms."""
         in_body = pose.inverse_transform_with_jacobians(landmark)
@@ -155,16 +155,16 @@ class PointSensor[M: Measurement[Any]](Sensor):
     def residual(
         self,
         measurement: M,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
     ) -> Vector:
         return measurement.ominus(self.predict_measurement(pose, landmark))
 
     def linearize(
         self,
         measurement: M,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
     ) -> MeasurementLinearization:
         predicted = self.predict(pose, landmark)
         return MeasurementLinearization(
@@ -175,13 +175,13 @@ class PointSensor[M: Measurement[Any]](Sensor):
         )
 
     def initialize_landmark(
-        self, measurement: M, pose: SE2[WorldFrame, BodyFrame]
-    ) -> LandmarkInitialization | None:
+        self, measurement: M, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> LandmarkInitialization[S] | None:
         """``l = T_wb T_bs h⁻¹(z)``, chaining Jacobians through both transforms;
         ``None`` if the model cannot invert a single reading."""
         if not isinstance(self._model, InvertiblePointMeasurementModel):
             return None
-        model: InvertiblePointMeasurementModel[M] = self._model
+        model: InvertiblePointMeasurementModel[S, M] = self._model
         in_sensor = model.unproject(measurement)
         in_body = self._extrinsic.transform_with_jacobians(in_sensor)
         in_world = pose.transform_with_jacobians(in_body.point)
@@ -192,21 +192,23 @@ class PointSensor[M: Measurement[Any]](Sensor):
         )
         return LandmarkInitialization(
             position=in_world.point,
-            wrt_pose=Mat2x3(in_world.wrt_transform),
-            measurement_covariance=Mat2(
-                Covariance.propagate(wrt_measurement, model.covariance)
+            wrt_pose=in_world.wrt_transform,
+            measurement_covariance=Covariance.propagate(
+                wrt_measurement, model.covariance
             ),
         )
 
-    def ray(self, measurement: M, pose: SE2[WorldFrame, BodyFrame]) -> Ray[WorldFrame]:
+    def ray(
+        self, measurement: M, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> Ray[S, WorldFrame]:
         sensor_pose = pose @ self._extrinsic
-        direction = Vec2(sensor_pose.rotation @ self._model.direction(measurement))
-        return Ray(Point2[WorldFrame](sensor_pose.x, sensor_pose.y), direction)
+        direction = Vector(sensor_pose.rotation @ self._model.direction(measurement))
+        return Ray(sensor_pose.position, direction)
 
     def measure(
         self,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         rng: np.random.Generator,
     ) -> M | None:
         """Sample a noisy reading of ``landmark``, or ``None`` if out of range."""
@@ -218,30 +220,30 @@ class PointSensor[M: Measurement[Any]](Sensor):
 
     def observe(
         self,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         tag: LandmarkId | None,
         rng: np.random.Generator,
-    ) -> PointObservation[M] | None:
+    ) -> PointObservation[S, M] | None:
         measurement = self.measure(pose, landmark, rng)
         return None if measurement is None else PointObservation(self, measurement, tag)
 
 
-class PointObservation[M: Measurement[Any]](Observation):
+class PointObservation[S: Space, M: Measurement[Any]](Observation[S]):
     """A reading ``M`` from a ``PointSensor[M]``; the two stay paired, so the
     measurement type can never be confused with another sensor's."""
 
     __slots__ = ("_measurement", "_sensor", "_tag")
 
     def __init__(
-        self, sensor: PointSensor[M], measurement: M, tag: LandmarkId | None = None
+        self, sensor: PointSensor[S, M], measurement: M, tag: LandmarkId | None = None
     ) -> None:
         self._sensor = sensor
         self._measurement = measurement
         self._tag = tag
 
     @property
-    def sensor(self) -> PointSensor[M]:
+    def sensor(self) -> PointSensor[S, M]:
         return self._sensor
 
     @property
@@ -261,21 +263,21 @@ class PointObservation[M: Measurement[Any]](Observation):
         return self._sensor.model.covariance
 
     def residual(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> Vector:
         return self._sensor.residual(self._measurement, pose, landmark)
 
     def linearize(
-        self, pose: SE2[WorldFrame, BodyFrame], landmark: Point2[WorldFrame]
+        self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> MeasurementLinearization:
         return self._sensor.linearize(self._measurement, pose, landmark)
 
     def initialize_landmark(
-        self, pose: SE2[WorldFrame, BodyFrame]
-    ) -> LandmarkInitialization | None:
+        self, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> LandmarkInitialization[S] | None:
         return self._sensor.initialize_landmark(self._measurement, pose)
 
-    def ray(self, pose: SE2[WorldFrame, BodyFrame]) -> Ray[WorldFrame]:
+    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
         return self._sensor.ray(self._measurement, pose)
 
     def __repr__(self) -> str:

@@ -27,11 +27,12 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
-from slamkit.core.arrays import Mat3, Matrix, Vector
+from slamkit.core.arrays import Matrix, Vector
 from slamkit.core.frames import BodyFrame, WorldFrame
+from slamkit.core.spaces import Space
 from slamkit.geometry.mean import ManifoldMean
-from slamkit.geometry.point import Point2
-from slamkit.geometry.se2 import SE2
+from slamkit.geometry.point import Point
+from slamkit.geometry.pose import Pose
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionLinearization, MotionModel
 from slamkit.probability.covariance import Covariance
@@ -44,51 +45,48 @@ __all__ = [
     "UnscentedLinearizer",
 ]
 
-_POSE = slice(0, SE2.DOF)
-_LANDMARK = slice(SE2.DOF, SE2.DOF + Point2.DOF)
-
 
 class Linearizer(ABC):
     """Produces the linear models a Gaussian filter consumes."""
 
     @abstractmethod
-    def linearize_motion[C: Control](
+    def linearize_motion[S: Space, C: Control](
         self,
-        model: MotionModel[C],
-        pose: SE2[WorldFrame, BodyFrame],
-        pose_covariance: Mat3,
+        model: MotionModel[S, C],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        pose_covariance: Matrix,
         control: C,
-    ) -> MotionLinearization:
+    ) -> MotionLinearization[S]:
         """``(g(x, u), F, Q)`` for a pose belief ``N(pose, pose_covariance)``."""
 
     @abstractmethod
-    def linearize_measurement(
+    def linearize_measurement[S: Space](
         self,
-        observation: Observation,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        observation: Observation[S],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         covariance: Matrix,
     ) -> MeasurementLinearization:
-        """``(z ⊖ ẑ, H, R)`` for a joint ``(pose, landmark)`` belief with 5×5 ``covariance``."""
+        """``(z ⊖ ẑ, H, R)`` for a joint ``(pose, landmark)`` belief with the given ``covariance``."""
 
 
 class AnalyticLinearizer(Linearizer):
     """Taylor expansion at the mean; the uncertainty is not consulted."""
 
-    def linearize_motion[C: Control](
+    def linearize_motion[S: Space, C: Control](
         self,
-        model: MotionModel[C],
-        pose: SE2[WorldFrame, BodyFrame],
-        pose_covariance: Mat3,
+        model: MotionModel[S, C],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        pose_covariance: Matrix,
         control: C,
-    ) -> MotionLinearization:
+    ) -> MotionLinearization[S]:
         return model.linearize(pose, control)
 
-    def linearize_measurement(
+    def linearize_measurement[S: Space](
         self,
-        observation: Observation,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        observation: Observation[S],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         covariance: Matrix,
     ) -> MeasurementLinearization:
         return observation.linearize(pose, landmark)
@@ -109,41 +107,41 @@ class UnscentedLinearizer(Linearizer):
         self._transform = transform if transform is not None else UnscentedTransform()
         self._mean = mean if mean is not None else ManifoldMean()
 
-    def linearize_motion[C: Control](
+    def linearize_motion[S: Space, C: Control](
         self,
-        model: MotionModel[C],
-        pose: SE2[WorldFrame, BodyFrame],
-        pose_covariance: Mat3,
+        model: MotionModel[S, C],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        pose_covariance: Matrix,
         control: C,
-    ) -> MotionLinearization:
-        points = self._transform.sigma_points(Matrix(pose_covariance))
+    ) -> MotionLinearization[S]:
+        points = self._transform.sigma_points(pose_covariance)
         outputs = [
             model.predict(pose.oplus(offset), control) for offset in points.offsets
         ]
         predicted = self._mean(outputs, points.mean_weights)
         deviations = Matrix(np.array([y.ominus(predicted) for y in outputs]))
-        jacobian, nonlinearity = self._regress(
-            points, Matrix(pose_covariance), deviations
-        )
+        jacobian, nonlinearity = self._regress(points, pose_covariance, deviations)
         noise = Covariance.symmetrize(
             Matrix(model.increment_covariance(control) + nonlinearity)
         )
-        return MotionLinearization(predicted, Mat3(jacobian), Mat3(noise))
+        return MotionLinearization(predicted, jacobian, noise)
 
-    def linearize_measurement(
+    def linearize_measurement[S: Space](
         self,
-        observation: Observation,
-        pose: SE2[WorldFrame, BodyFrame],
-        landmark: Point2[WorldFrame],
+        observation: Observation[S],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
         covariance: Matrix,
     ) -> MeasurementLinearization:
+        in_pose = slice(0, pose.DOF)
+        in_landmark = slice(pose.DOF, pose.DOF + landmark.DOF)
         points = self._transform.sigma_points(covariance)
         residuals = Matrix(
             np.array(
                 [
                     observation.residual(
-                        pose.oplus(Vector(offset[_POSE])),
-                        landmark.oplus(Vector(offset[_LANDMARK])),
+                        pose.oplus(Vector(offset[in_pose])),
+                        landmark.oplus(Vector(offset[in_landmark])),
                     )
                     for offset in points.offsets
                 ]
@@ -155,8 +153,8 @@ class UnscentedLinearizer(Linearizer):
         jacobian, nonlinearity = self._regress(points, covariance, deviations)
         return MeasurementLinearization(
             innovation=innovation,
-            wrt_pose=Matrix(jacobian[:, _POSE]),
-            wrt_landmark=Matrix(jacobian[:, _LANDMARK]),
+            wrt_pose=Matrix(jacobian[:, in_pose]),
+            wrt_landmark=Matrix(jacobian[:, in_landmark]),
             noise_covariance=Covariance.symmetrize(
                 Matrix(observation.noise_covariance + nonlinearity)
             ),

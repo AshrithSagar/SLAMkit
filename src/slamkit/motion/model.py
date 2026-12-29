@@ -3,7 +3,7 @@ Motion model
 ============
 How the robot moves: ``p(x_t | x_{t-1}, u_t)``.
 
-Every planar motion model in slamkit is a *body-frame increment*:
+Every motion model in slamkit is a *body-frame increment*:
 
     x_t = x_{t-1} ∘ Δ(u_t) ∘ Exp(w),     w ~ N(0, Q(u_t))
 
@@ -20,14 +20,15 @@ frame -- the same tangent space as the pose covariance everywhere else.
 """
 # src/slamkit/motion/model.py
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from dataclasses import dataclass
 
 import numpy as np
 
-from slamkit.core.arrays import Mat3
+from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.pose import Pose, Situated
 from slamkit.motion.controls import Control
 from slamkit.probability.gaussian import Gaussian
 
@@ -38,35 +39,39 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class MotionLinearization:
+class MotionLinearization[S: Space]:
     """``x_t ⊕ δ_t ≈ (x_{t-1} ⊕ δ_{t-1}) ∘ Δ ∘ Exp(w)`` with ``δ_t ≈ F δ_{t-1} + w``."""
 
-    predicted: SE2[WorldFrame, BodyFrame]
-    wrt_pose: Mat3
+    predicted: Pose[S, WorldFrame, BodyFrame]
+    wrt_pose: Matrix
     """``F``."""
-    noise_covariance: Mat3
+    noise_covariance: Matrix
     """``Q``."""
 
 
-class MotionModel[C: Control](ABC):
-    """A motion model driven by controls of type ``C``."""
+class MotionModel[S: Space, C: Control](Situated[S]):
+    """How a robot in space ``S`` moves when driven by controls of type ``C``.
+
+    Estimators start from the identity pose of the model's geometry unless told
+    otherwise.
+    """
 
     @abstractmethod
-    def increment(self, control: C) -> SE2[BodyFrame, BodyFrame]:
+    def increment(self, control: C) -> Pose[S, BodyFrame, BodyFrame]:
         """``Δ(u)``: the noise-free motion, expressed in the previous body frame."""
 
     @abstractmethod
-    def increment_covariance(self, control: C) -> Mat3:
+    def increment_covariance(self, control: C) -> Matrix:
         """``Q(u)``: covariance of ``w`` in the new body frame's tangent space."""
 
     def predict(
-        self, pose: SE2[WorldFrame, BodyFrame], control: C
-    ) -> SE2[WorldFrame, BodyFrame]:
+        self, pose: Pose[S, WorldFrame, BodyFrame], control: C
+    ) -> Pose[S, WorldFrame, BodyFrame]:
         return pose @ self.increment(control)
 
     def linearize(
-        self, pose: SE2[WorldFrame, BodyFrame], control: C
-    ) -> MotionLinearization:
+        self, pose: Pose[S, WorldFrame, BodyFrame], control: C
+    ) -> MotionLinearization[S]:
         increment = self.increment(control)
         return MotionLinearization(
             predicted=pose @ increment,
@@ -75,7 +80,7 @@ class MotionModel[C: Control](ABC):
         )
 
     def sample(
-        self, pose: SE2[WorldFrame, BodyFrame], control: C, rng: np.random.Generator
-    ) -> SE2[WorldFrame, BodyFrame]:
+        self, pose: Pose[S, WorldFrame, BodyFrame], control: C, rng: np.random.Generator
+    ) -> Pose[S, WorldFrame, BodyFrame]:
         noise = Gaussian.zero_mean(self.increment_covariance(control)).sample(rng)
         return self.predict(pose, control).oplus(noise)

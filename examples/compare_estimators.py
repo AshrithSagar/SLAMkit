@@ -23,7 +23,7 @@ from slamkit.association import (
     KnownCorrespondence,
     NearestNeighbor,
 )
-from slamkit.core import BodyFrame, SensorFrame
+from slamkit.core import BodyFrame, Planar, SensorFrame
 from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, SlamEstimator, UkfSlam
 from slamkit.estimation.particle import ObservationProposal
 from slamkit.evaluation import Evaluator
@@ -41,7 +41,7 @@ from slamkit.sensing import (
 from slamkit.simulation import CircularPath, LandmarkWorld, Simulator
 
 type EstimatorFactory = Callable[
-    [MotionModel[Odometry], DataAssociator], SlamEstimator[Odometry]
+    [MotionModel[Planar, Odometry], DataAssociator], SlamEstimator[Planar, Odometry]
 ]
 
 
@@ -54,9 +54,9 @@ class Experiment:
 
     def run(
         self,
-        dataset: Dataset[Odometry],
-        truth: GroundTruth,
-        motion_model: MotionModel[Odometry],
+        dataset: Dataset[Planar, Odometry],
+        truth: GroundTruth[Planar],
+        motion_model: MotionModel[Planar, Odometry],
         associator: DataAssociator,
         evaluator: Evaluator,
     ) -> str:
@@ -72,7 +72,7 @@ class Scenario:
     """Which sensors the robot carries, and how landmarks are identified."""
 
     title: str
-    sensors: Sequence[Sensor]
+    sensors: Sequence[Sensor[Planar]]
     tagged: bool
     associator: Callable[[], DataAssociator]
     evaluator: Evaluator
@@ -193,13 +193,13 @@ class Demo:
                     flush=True,
                 )
 
-    def _dead_reckoning(self, dataset: Dataset[Odometry]) -> float:
+    def _dead_reckoning(self, dataset: Dataset[Planar, Odometry]) -> float:
         assert dataset.ground_truth is not None
         pose = dataset.initial_pose
         for step in dataset:
             pose = self._motion_model.predict(pose, step.control)
         true = dataset.ground_truth.trajectory[-1]
-        return math.hypot(pose.x - true.x, pose.y - true.y)
+        return pose.position.distance_to(true.position)
 
 
 if __name__ == "__main__":

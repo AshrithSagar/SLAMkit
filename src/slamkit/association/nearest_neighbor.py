@@ -17,6 +17,7 @@ from slamkit.association.base import (
     Unassociated,
 )
 from slamkit.core.ids import LandmarkId, LandmarkIdAllocator
+from slamkit.core.spaces import Space
 from slamkit.sensing.observation import Observation
 
 __all__ = [
@@ -60,8 +61,8 @@ class NearestNeighbor(DataAssociator):
             allocator if allocator is not None else LandmarkIdAllocator()
         )
 
-    def associate(
-        self, observations: Sequence[Observation], context: AssociationContext
+    def associate[S: Space](
+        self, observations: Sequence[Observation[S]], context: AssociationContext[S]
     ) -> list[Association]:
         nearest = [math.inf] * len(observations)
         candidates: list[_Candidate] = []

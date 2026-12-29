@@ -21,9 +21,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from slamkit.core.arrays import Mat3
+from slamkit.core.arrays import Matrix
 from slamkit.core.frames import BodyFrame, WorldFrame
-from slamkit.geometry.se2 import SE2
+from slamkit.core.spaces import Space
+from slamkit.geometry.pose import Pose
 from slamkit.sensing.observation import LandmarkInitialization, Observation
 
 __all__ = [
@@ -33,14 +34,14 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class Sighting[A]:
+class Sighting[S: Space, A]:
     """An observation of a pending landmark, with the pose belief it was made
     from and an ``anchor``: whatever the recording estimator needs to refer back
     to that moment later (a factor graph's pose key; ``None`` for filters)."""
 
-    pose: SE2[WorldFrame, BodyFrame]
-    pose_covariance: Mat3
-    observation: Observation
+    pose: Pose[S, WorldFrame, BodyFrame]
+    pose_covariance: Matrix
+    observation: Observation[S]
     anchor: A
 
 
@@ -48,8 +49,8 @@ class LandmarkInitializer(ABC):
     """Decides when, and where, a new landmark enters the map."""
 
     @abstractmethod
-    def initialize[A](
-        self, sightings: Sequence[Sighting[A]]
-    ) -> LandmarkInitialization | None:
+    def initialize[S: Space, A](
+        self, sightings: Sequence[Sighting[S, A]]
+    ) -> LandmarkInitialization[S] | None:
         """A position for the landmark seen in ``sightings`` (oldest first; the
         last is the newest and the current pose), or ``None`` to keep waiting."""

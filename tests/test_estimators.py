@@ -12,7 +12,7 @@ from slamkit.association import (
     KnownCorrespondence,
     NearestNeighbor,
 )
-from slamkit.core import Vector
+from slamkit.core import Planar, Vector
 from slamkit.estimation import EkfSlam, FastSlam, GraphSlam, SlamEstimator, UkfSlam
 from slamkit.estimation.graph import LandmarkKey, PoseKey, Values
 from slamkit.estimation.particle import (
@@ -41,7 +41,7 @@ WORLD = LandmarkWorld.ring(10, radius=9.0)
 PATH = CircularPath(radius=6.0, steps_per_loop=24, loops=2)
 
 type Factory = Callable[
-    [MotionModel[Odometry], DataAssociator], SlamEstimator[Odometry]
+    [MotionModel[Planar, Odometry], DataAssociator], SlamEstimator[Planar, Odometry]
 ]
 
 ESTIMATORS: dict[str, Factory] = {
@@ -60,19 +60,19 @@ ESTIMATORS: dict[str, Factory] = {
 ATE_BOUND = {"ekf": 0.5, "ukf": 0.5, "fastslam": 1.0, "fastslam2": 1.0, "graph": 0.5}
 
 
-def simulate(tagged: bool) -> Dataset[Odometry]:
+def simulate(tagged: bool) -> Dataset[Planar, Odometry]:
     return Simulator(
         WORLD, MOTION, [SENSOR], np.random.default_rng(3), tag_observations=tagged
     ).run(PATH.odometry())
 
 
-def dead_reckoning_error(dataset: Dataset[Odometry]) -> float:
+def dead_reckoning_error(dataset: Dataset[Planar, Odometry]) -> float:
     assert dataset.ground_truth is not None
     pose = dataset.initial_pose
     for step in dataset:
         pose = MOTION.predict(pose, step.control)
     true = dataset.ground_truth.trajectory[-1]
-    return math.hypot(pose.x - true.x, pose.y - true.y)
+    return pose.position.distance_to(true.position)
 
 
 @pytest.mark.parametrize("name", ESTIMATORS)
@@ -169,7 +169,7 @@ def test_graph_noise_models_are_statistically_consistent() -> None:
     assert dataset.ground_truth is not None
     slam = GraphSlam(MOTION, KnownCorrespondence(), optimize_every=0)
     SlamRunner(slam, runtime_checks=False).run(dataset)
-    truth = Values()
+    truth = Values[Planar]()
     for index, pose in enumerate(dataset.ground_truth.trajectory):
         truth.set_pose(PoseKey(index), pose)
     for landmark_id, point in dataset.ground_truth.landmarks.items():

@@ -6,6 +6,7 @@ Factor graph
 
 from collections.abc import Iterator, Sequence
 
+from slamkit.core.spaces import Space
 from slamkit.estimation.graph.factors import Factor
 from slamkit.estimation.graph.values import Values
 
@@ -14,24 +15,24 @@ __all__ = [
 ]
 
 
-class FactorGraph:
+class FactorGraph[S: Space]:
     """A collection of factors defining ``½ Σ_f ‖r_f(x)‖²_Σf``."""
 
-    def __init__(self, factors: Sequence[Factor] = ()) -> None:
-        self._factors: list[Factor] = list(factors)
+    def __init__(self, factors: Sequence[Factor[S]] = ()) -> None:
+        self._factors: list[Factor[S]] = list(factors)
 
-    def add(self, factor: Factor) -> None:
+    def add(self, factor: Factor[S]) -> None:
         self._factors.append(factor)
 
     @property
-    def factors(self) -> Sequence[Factor]:
+    def factors(self) -> Sequence[Factor[S]]:
         return tuple(self._factors)
 
-    def __iter__(self) -> Iterator[Factor]:
+    def __iter__(self) -> Iterator[Factor[S]]:
         return iter(self._factors)
 
     def __len__(self) -> int:
         return len(self._factors)
 
-    def error(self, values: Values) -> float:
+    def error(self, values: Values[S]) -> float:
         return sum(factor.error(values) for factor in self._factors)
