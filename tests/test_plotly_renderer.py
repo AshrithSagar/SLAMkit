@@ -44,7 +44,12 @@ class TestPlotly:
             if isinstance(trace, Mapping) and trace["showlegend"]
         ]
         assert len(listed) == len(set(map(str, listed)))
-        assert "true path" in listed
+        ranks = {
+            str(trace["name"]): trace["legendrank"]
+            for trace in traces
+            if isinstance(trace, Mapping) and trace["showlegend"]
+        }
+        assert ranks == {key.label: key.rank + 1 for key in page().legend()}
 
 
 def test_pages_can_work_offline(tmp_path: Path) -> None:

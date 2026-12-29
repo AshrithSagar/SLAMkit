@@ -72,12 +72,10 @@ class Scene[S: Space](Panel):
         return visitor.scene(self)
 
     def legend(self) -> tuple[LegendKey, ...]:
-        keys: dict[str, LegendKey] = {}
-        for element in self.elements:
-            key = element.legend_key()
-            if key is not None:
-                keys.setdefault(key.label, key)
-        return tuple(keys.values())
+        # An element without points, such as no observations, leaves no mark.
+        drawn = (e for e in self.elements if e.coordinates().shape[0] > 0)
+        keys = (element.legend_key() for element in drawn)
+        return LegendKey.arranged(key for key in keys if key is not None)
 
     @property
     def extent(self) -> Bounds:
@@ -169,6 +167,8 @@ class Figure:
     subtitle: str = ""
     size: tuple[float, float] = (7.0, 5.0)
     """Width and height in inches."""
+    reserved: tuple[LegendKey, ...] = ()
+    """Legend entries to list even if no panel needs them."""
 
     @classmethod
     def grid(
@@ -193,13 +193,17 @@ class Figure:
 
     def legend(self) -> tuple[LegendKey, ...]:
         """One legend for all panels."""
-        keys = {key.label: key for panel in self for key in panel.legend()}
-        return tuple(keys.values())
+        needed = (key for panel in self for key in panel.legend())
+        return LegendKey.arranged((*self.reserved, *needed))
 
 
 @dataclass(frozen=True, slots=True)
 class Animation:
-    """Figures of equal layout, shown one after another."""
+    """Figures of equal layout, shown one after another.
+
+    Every frame gets the legend of the whole film. Otherwise entries would appear,
+    and push the others aside, whenever something new comes into the picture.
+    """
 
     frames: tuple[Figure, ...]
     frames_per_second: float = 12.0
@@ -209,3 +213,6 @@ class Animation:
     def __post_init__(self) -> None:
         if not self.frames:
             raise ValueError("an animation needs at least one frame")
+        keys = LegendKey.arranged(k for frame in self.frames for k in frame.legend())
+        frames = tuple(replace(frame, reserved=keys) for frame in self.frames)
+        object.__setattr__(self, "frames", frames)

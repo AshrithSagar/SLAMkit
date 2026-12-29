@@ -20,6 +20,7 @@ from slamkit.visualization import (
     GraphSource,
     OrbitView,
     Recording,
+    Role,
     Scene,
     TopView,
 )
@@ -88,7 +89,8 @@ class TestFigures:
         labels = [key.label for key in figure.legend()]
         assert len(labels) == len(set(labels))
         assert {"true path", "dead reckoning", "estimate"} <= set(labels)
-        assert "95% confidence region" in labels
+        assert labels[-1] == "95% confidence region"
+        assert labels[:-1] == [role.value for role in Role if role.value in labels]
 
     def test_compared_scenes_show_the_same_area(
         self, setting: Setting[Planar], ekf: Recording[Planar]
@@ -111,6 +113,10 @@ class TestFigures:
     ) -> None:
         animation = RunAnimation(setting, ekf, stride=5).build()
         assert len(animation.frames) == 4  # steps 0, 5, 10 and the last
+        # Nothing has been mapped in the first frame, yet its legend is complete.
+        assert len({frame.legend() for frame in animation.frames}) == 1
+        labels = [key.label for key in animation.frames[0].legend()]
+        assert "mapped landmark" in labels
         assert len(set[str]().union(*map(self._extents, animation.frames))) == 1
 
     @staticmethod

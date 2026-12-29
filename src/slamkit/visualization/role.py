@@ -14,13 +14,14 @@ __all__ = [
 
 
 class Role(StrEnum):
-    """The meaning of a mark. The value is its name in a legend."""
+    """The meaning of a mark. The value is its name in a legend, and legends list
+    the roles in the order given here."""
 
     TRUTH = "true path"
+    TRUE_LANDMARK = "true landmark"
     ODOMETRY = "dead reckoning"
     ESTIMATE = "estimate"
     HYPOTHESIS = "particle"
-    TRUE_LANDMARK = "true landmark"
     LANDMARK = "mapped landmark"
     OBSERVATION = "observation"
     ASSOCIATION = "landmark error"

@@ -55,6 +55,21 @@ class LegendKey:
     mark: Mark
     label: str
 
+    @property
+    def rank(self) -> int:
+        """Where it belongs in a legend: roles in their own order, then the areas,
+        which qualify what came before."""
+        position = tuple(Role).index(self.role)
+        return position + (len(Role) if self.mark is Mark.AREA else 0)
+
+    @staticmethod
+    def arranged(keys: Iterable[LegendKey]) -> tuple[LegendKey, ...]:
+        """Sorted by rank, with one key per label. The result does not depend on the
+        order in which things were drawn, so a role is found in the same place in
+        every figure. Of several keys with one label, the last in rank stands."""
+        ranked = sorted(keys, key=lambda key: key.rank)
+        return tuple({key.label: key for key in ranked}.values())
+
 
 class Painter[S: Space](ABC):
     """Draws the elements of a scene with some library."""

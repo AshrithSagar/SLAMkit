@@ -80,6 +80,7 @@ class _Document:
             entry = {
                 "name": key.label,
                 "legendgroup": key.label,
+                "legendrank": key.rank + 1,
                 "showlegend": key.label not in self._explained,
             }
             self._explained.add(key.label)
