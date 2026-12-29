@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: ${{ github.ref == 'refs/heads/main' }} # images are only needed in the published site
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv run --locked --only-group docs zensical build --clean --strict
       - uses: actions/upload-pages-artifact@v5
