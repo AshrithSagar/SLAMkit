@@ -23,7 +23,8 @@ from slamkit.core import (
 from slamkit.estimation import EkfSlam
 from slamkit.estimation.graph import LandmarkKey, PoseKey, Values
 from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
-from slamkit.motion import Odometry, OdometryMotionModel
+from slamkit.motion import Odometry, OdometryMotionModel, OdometryMotionModel3
+from slamkit.sensing import Direction, DirectionModel, PointObservation, PointSensor
 
 POSE = SE2[WorldFrame, BodyFrame](1.0, -2.0, 0.7)
 EXTRINSIC = SE2[BodyFrame, SensorFrame](0.3, -0.1, -0.5)
@@ -91,3 +92,10 @@ if TYPE_CHECKING:
         POSE @ SE3[BodyFrame, SensorFrame]()  # type: ignore[operator]
         POSE.transform(Point3[BodyFrame](1.0, 0.0, 0.0))  # type: ignore[arg-type]
         Values[Planar]().set_pose(PoseKey(0), SE3[WorldFrame, BodyFrame]())  # type: ignore[arg-type]
+
+    def a_3d_sensor_does_not_fit_a_2d_estimator() -> None:
+        camera = PointSensor("camera", DirectionModel(0.01))
+        reading = PointObservation(camera, Direction(1.0, 0.0, 0.0))
+        EkfSlam(OdometryMotionModel3(), KnownCorrespondence()).update([reading])
+        EkfSlam(OdometryMotionModel(), KnownCorrespondence()).update([reading])  # type: ignore[list-item]
+        PointSensor("camera", DirectionModel(0.01), extrinsic=EXTRINSIC)  # type: ignore[misc]
