@@ -19,6 +19,7 @@ from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.pipeline.dataset import GroundTruth
 from slamkit.pipeline.runner import RunResult
+from slamkit.probability.covariance import Covariance
 from slamkit.probability.gaussian import Innovation
 
 __all__ = [
@@ -106,7 +107,10 @@ class Evaluator:
         covariance = estimate.pose_covariance
         if covariance is None or np.linalg.matrix_rank(covariance) < true.DOF:
             return math.nan
-        return Innovation(true.ominus(estimate.pose), covariance).mahalanobis_squared()
+        # Some estimators form it as a product, which round-off leaves asymmetric.
+        return Innovation(
+            true.ominus(estimate.pose), Covariance.symmetrize(covariance)
+        ).mahalanobis_squared()
 
     def _match_landmarks[S: Space](
         self,
