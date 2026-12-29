@@ -13,10 +13,11 @@ import numpy as np
 from slamkit.core.arrays import Vector
 from slamkit.core.frames import WorldFrame
 from slamkit.core.ids import LandmarkId
-from slamkit.core.spaces import Planar, Space
+from slamkit.core.spaces import Planar, Space, Spatial
 from slamkit.geometry.point import Point, Point2
 from slamkit.geometry.pose import Geometry
 from slamkit.geometry.se2 import PlanarGeometry
+from slamkit.geometry.se3 import SpatialGeometry
 
 __all__ = [
     "LandmarkWorld",
@@ -39,6 +40,19 @@ class LandmarkWorld[S: Space]:
         """Landmarks scattered over a rectangle."""
         return LandmarkWorld._scattered(
             PlanarGeometry(), count, rng, (x_range, y_range)
+        )
+
+    @staticmethod
+    def uniform_in_space(
+        count: int,
+        rng: np.random.Generator,
+        x_range: tuple[float, float] = (-10.0, 10.0),
+        y_range: tuple[float, float] = (-10.0, 10.0),
+        z_range: tuple[float, float] = (-10.0, 10.0),
+    ) -> LandmarkWorld[Spatial]:
+        """Landmarks scattered over a box."""
+        return LandmarkWorld._scattered(
+            SpatialGeometry(), count, rng, (x_range, y_range, z_range)
         )
 
     @staticmethod
