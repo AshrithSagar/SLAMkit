@@ -41,7 +41,9 @@ from slamkit.estimation import (
 from slamkit.estimation.graph import (
     LandmarkKey,
     LandmarkPriorFactor,
+    LevenbergMarquardt,
 )
+from slamkit.estimation.graph.sparse import SparseSolver
 from slamkit.estimation.particle import (
     LateMotionProposal,
     MotionProposal,
@@ -74,6 +76,7 @@ from slamkit.sensing import (
     SensingRange,
     Sensor,
 )
+from slamkit.simulation import LandmarkWorld
 
 A, B, C, D = LandmarkId(0), LandmarkId(1), LandmarkId(2), LandmarkId(3)
 """``A`` and ``B`` (and ``D``) are one landmark under several ids; ``C`` is another."""
@@ -456,6 +459,66 @@ def test_graph_prior_factor_can_be_rekeyed() -> None:
     slam.merge(C, A)
     about = [f for f in slam.graph if isinstance(f, LandmarkPriorFactor)]
     assert [f.landmark for f in about] == [LandmarkKey(C)]
+
+
+class TestMergingInAGraph:
+    """Two laps' ends overlap, and there every landmark gets a second name."""
+
+    MOTION = OdometryMotionModel(
+        translation_noise=0.08, rotation_noise=0.04, drift_per_meter=0.012
+    )
+    STEPS = 40
+    LANDMARKS = 10
+
+    def drive(self, seed: int, optimize_every: int) -> GraphSlam[Planar, Odometry]:
+        """One lap, solved at the end but not tidied up."""
+        rng = np.random.default_rng(seed)
+        lidar = PointSensor(
+            "lidar",
+            RangeBearingModel(0.1, 0.02),
+            sensing_range=SensingRange(max_range=6.0),
+        )
+        control = Odometry(0.8, 0.0, 2.0 * math.pi / self.STEPS)
+        radius = 0.8 * self.STEPS / (2.0 * math.pi)
+        world = LandmarkWorld.ring(
+            self.LANDMARKS, radius + 2.0, Point2[WorldFrame](0.0, radius)
+        )
+        slam = GraphSlam(
+            self.MOTION,
+            KnownCorrespondence(),
+            LevenbergMarquardt(solver=SparseSolver()),
+            optimize_every=optimize_every,
+        )
+        pose: Pose[Planar, WorldFrame, BodyFrame] = SE2[WorldFrame, BodyFrame]()
+        for step in range(self.STEPS + 8):
+            pose = self.MOTION.sample(pose, control, rng)
+            second = self.LANDMARKS if step >= self.STEPS - 3 else 0
+            seen = [
+                lidar.observe(pose, point, LandmarkId(landmark_id + second), rng)
+                for landmark_id, point in world.landmarks.items()
+            ]
+            slam.step(control, [reading for reading in seen if reading is not None])
+        slam.optimize()
+        return slam
+
+    @pytest.mark.parametrize("seed", [100, 101, 102])
+    def test_one_pass_leaves_nothing_to_merge(self, seed: int) -> None:
+        """Every merge moves the rest of the map, and the next test has to see that."""
+        slam = self.drive(seed, optimize_every=1000)
+        before = len(slam.landmark_ids())
+        manager = MahalanobisMerging()
+        manager.manage(slam, [])
+        after = len(slam.landmark_ids())
+        assert after < before
+        slam.optimize()
+        manager.manage(slam, [])
+        assert len(slam.landmark_ids()) == after
+
+    def test_merging_does_not_solve_if_that_is_left_to_the_caller(self) -> None:
+        slam = self.drive(100, optimize_every=0)
+        pose = slam.current_pose
+        slam.merge(LandmarkId(0), LandmarkId(self.LANDMARKS))
+        assert slam.current_pose is pose
 
 
 class TestTracks:

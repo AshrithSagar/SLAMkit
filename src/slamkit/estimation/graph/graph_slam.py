@@ -77,8 +77,12 @@ class GraphSlam[S: Space, C: Control](
     marginals say that the pose is known well, but the pose has not moved to where
     the measurements put it. An ``interim_optimizer`` runs on every update that is
     not followed by a full optimisation. A single iteration is enough to keep up:
-    ``LevenbergMarquardt(max_iterations=1)``. Whenever the map manager changes the
-    map, the graph is re-solved (unless automatic optimisation is disabled).
+    ``LevenbergMarquardt(max_iterations=1)``.
+
+    Whenever two landmarks are merged, and after a map manager has removed some, the
+    graph is re-solved. If you disabled automatic optimisation you have to do that
+    too, after every single merge: a manager that merges several at once would
+    judge the second pair by positions that the first merge has made obsolete.
     """
 
     def __init__(
@@ -159,7 +163,8 @@ class GraphSlam[S: Space, C: Control](
             self._solve(self._interim_optimizer)
         revision = self._revision
         self._map_manager.manage(self, observations)
-        if self._optimize_every and self._revision != revision:
+        changed = self._revision != revision
+        if self._optimize_every and changed and not self._optimal:
             self.optimize()
 
     def estimate(self) -> SlamEstimate[S]:
@@ -243,12 +248,15 @@ class GraphSlam[S: Space, C: Control](
 
     def _unite(self, kept: LandmarkId, absorbed: LandmarkId) -> None:
         """Every reading of ``absorbed`` becomes one of ``kept``. Exact, because the
-        graph still has them all; the next optimisation works out where the
-        landmark, and the trajectory, then have to be."""
+        graph still has them all. Where the landmark, the rest of the map and the
+        trajectory then have to be takes a solution, and it is due at once: the
+        marginals already count the merge."""
         old = LandmarkKey(absorbed)
         self._graph.rekey(old, LandmarkKey(kept))
         self._values.drop_landmark(old)
         self._invalidate()
+        if self._optimize_every:
+            self.optimize()
 
     def _drop(self, landmark_id: LandmarkId) -> None:
         """Forgets the readings too: unlike a filter, a graph can take back what a
