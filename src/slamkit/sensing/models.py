@@ -27,25 +27,32 @@ from typing import Any
 
 import numpy as np
 
-from slamkit.core.arrays import Matrix, Vec2, Vector
+from slamkit.core.arrays import Matrix, Vec2, Vec3, Vector
 from slamkit.core.frames import SensorFrame
-from slamkit.core.spaces import Planar, Space
-from slamkit.geometry.point import Point, Point2
+from slamkit.core.spaces import Planar, Space, Spatial
+from slamkit.geometry.point import Point, Point2, Point3
 from slamkit.geometry.pose import Situated
 from slamkit.geometry.se2 import InPlane
+from slamkit.geometry.se3 import InSpace
 from slamkit.probability.covariance import Covariance
 from slamkit.sensing.measurement import (
     Bearing,
+    Direction,
     Measurement,
     RangeBearing,
+    RangeBearingElevation,
     RelativePosition,
+    RelativePosition3,
 )
 
 __all__ = [
     "BearingModel",
     "CartesianModel",
+    "CartesianModel3",
+    "DirectionModel",
     "InvertiblePointMeasurementModel",
     "PointMeasurementModel",
+    "RangeBearingElevationModel",
     "RangeBearingModel",
 ]
 
@@ -162,3 +169,100 @@ class BearingModel(InPlane, PointMeasurementModel[Planar, Bearing]):
 
     def direction(self, measurement: Bearing) -> Vec2:
         return Vec2([math.cos(measurement.angle), math.sin(measurement.angle)])
+
+
+class RangeBearingElevationModel(
+    InSpace, InvertiblePointMeasurementModel[Spatial, RangeBearingElevation]
+):
+    """Spherical coordinates of the point: a 3D lidar or radar."""
+
+    def __init__(
+        self, range_std: float, bearing_std: float, elevation_std: float
+    ) -> None:
+        super().__init__(Covariance.diagonal(range_std, bearing_std, elevation_std))
+
+    def project(self, point: Point[Spatial, SensorFrame]) -> RangeBearingElevation:
+        p = Point3.of(point)
+        return RangeBearingElevation(
+            math.hypot(p.x, p.y, p.z),
+            math.atan2(p.y, p.x),
+            math.atan2(p.z, math.hypot(p.x, p.y)),
+        )
+
+    def project_jacobian(self, point: Point[Spatial, SensorFrame]) -> Matrix:
+        p = Point3.of(point)
+        r, horizontal = math.hypot(p.x, p.y, p.z), math.hypot(p.x, p.y)
+        q = horizontal**2
+        tilt = p.z / (r**2 * horizontal)
+        return Matrix(
+            [
+                [p.x / r, p.y / r, p.z / r],
+                [-p.y / q, p.x / q, 0.0],
+                [-p.x * tilt, -p.y * tilt, horizontal / r**2],
+            ]
+        )
+
+    def unproject(self, measurement: RangeBearingElevation) -> Point3[SensorFrame]:
+        return Point3[SensorFrame].from_vector(
+            Vector(measurement.range * self.direction(measurement))
+        )
+
+    def unproject_jacobian(self, measurement: RangeBearingElevation) -> Matrix:
+        r, b, e = measurement.range, measurement.bearing, measurement.elevation
+        cb, sb, ce, se = math.cos(b), math.sin(b), math.cos(e), math.sin(e)
+        return Matrix(
+            [
+                [ce * cb, -r * ce * sb, -r * se * cb],
+                [ce * sb, r * ce * cb, -r * se * sb],
+                [se, 0.0, r * ce],
+            ]
+        )
+
+    def direction(self, measurement: RangeBearingElevation) -> Vec3:
+        b, e = measurement.bearing, measurement.elevation
+        return Vec3([math.cos(e) * math.cos(b), math.cos(e) * math.sin(b), math.sin(e)])
+
+
+class CartesianModel3(
+    InSpace, InvertiblePointMeasurementModel[Spatial, RelativePosition3]
+):
+    """The point's three coordinates themselves, with independent per-axis noise."""
+
+    def __init__(self, x_std: float, y_std: float, z_std: float) -> None:
+        super().__init__(Covariance.diagonal(x_std, y_std, z_std))
+
+    def project(self, point: Point[Spatial, SensorFrame]) -> RelativePosition3:
+        return RelativePosition3.from_vector(point.to_vector())
+
+    def project_jacobian(self, point: Point[Spatial, SensorFrame]) -> Matrix:
+        return Matrix(np.eye(3))
+
+    def unproject(self, measurement: RelativePosition3) -> Point3[SensorFrame]:
+        return Point3[SensorFrame].from_vector(measurement.to_vector())
+
+    def unproject_jacobian(self, measurement: RelativePosition3) -> Matrix:
+        return Matrix(np.eye(3))
+
+
+class DirectionModel(InSpace, PointMeasurementModel[Spatial, Direction]):
+    """Direction only, in space: the 3D counterpart of ``BearingModel``, and like
+    it not invertible.
+
+    One ``angular_std`` for every way the direction can be off. The axes of the
+    tangent plane are arbitrary, so noise that differed between them would mean
+    nothing.
+    """
+
+    def __init__(self, angular_std: float) -> None:
+        super().__init__(Covariance.diagonal(angular_std, angular_std))
+
+    def project(self, point: Point[Spatial, SensorFrame]) -> Direction:
+        return Direction.from_vector(point.to_vector())
+
+    def project_jacobian(self, point: Point[Spatial, SensorFrame]) -> Matrix:
+        """Moving the point sideways by ``d`` turns the direction by ``d / range``."""
+        distance = float(np.linalg.norm(point.to_vector()))
+        return Matrix(self.project(point).tangent_axes.T / distance)
+
+    def direction(self, measurement: Direction) -> Vec3:
+        return measurement.to_vector()

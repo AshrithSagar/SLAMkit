@@ -158,7 +158,7 @@ class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
         pose: Pose[S, WorldFrame, BodyFrame],
         landmark: Point[S, WorldFrame],
     ) -> Vector:
-        return measurement.ominus(self.predict_measurement(pose, landmark))
+        return measurement.residual(self.predict_measurement(pose, landmark))
 
     def linearize(
         self,

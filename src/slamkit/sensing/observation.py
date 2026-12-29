@@ -50,7 +50,7 @@ class MeasurementLinearization:
     with the remaining error distributed as ``N(0, noise_covariance)``."""
 
     innovation: Vector
-    """``z ⊖ h(x, l)``."""
+    """``z ⊖ h(x, l)``, in the tangent space of ``h(x, l)``."""
     wrt_pose: Matrix
     """``∂h/∂x``, shape ``(k, pose DOF)``."""
     wrt_landmark: Matrix
@@ -109,7 +109,8 @@ class Observation[S: Space](ABC):
     def residual(
         self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]
     ) -> Vector:
-        """``z ⊖ h(x, l)``, without Jacobians."""
+        """``z ⊖ h(x, l)``, without Jacobians, along axes that depend only on the
+        reading: residuals at different poses and landmarks can be averaged."""
 
     @abstractmethod
     def linearize(

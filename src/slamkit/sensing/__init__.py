@@ -7,15 +7,21 @@ Measurements, measurement models, sensors and observations.
 
 from slamkit.sensing.measurement import (
     Bearing,
+    Direction,
     Measurement,
     RangeBearing,
+    RangeBearingElevation,
     RelativePosition,
+    RelativePosition3,
 )
 from slamkit.sensing.models import (
     BearingModel,
     CartesianModel,
+    CartesianModel3,
+    DirectionModel,
     InvertiblePointMeasurementModel,
     PointMeasurementModel,
+    RangeBearingElevationModel,
     RangeBearingModel,
 )
 from slamkit.sensing.observation import (
@@ -35,6 +41,9 @@ __all__ = [
     "Bearing",
     "BearingModel",
     "CartesianModel",
+    "CartesianModel3",
+    "Direction",
+    "DirectionModel",
     "InvertiblePointMeasurementModel",
     "LandmarkInitialization",
     "Measurement",
@@ -45,8 +54,11 @@ __all__ = [
     "PointObservation",
     "PointSensor",
     "RangeBearing",
+    "RangeBearingElevation",
+    "RangeBearingElevationModel",
     "RangeBearingModel",
     "RelativePosition",
+    "RelativePosition3",
     "SensingRange",
     "Sensor",
 ]
