@@ -36,6 +36,8 @@ uv run pytest                # about four minutes
 
 All five must pass on every commit. While working, run the tests of what you touched: `uv run pytest tests/test_sensing.py -k bearing`.
 
+To read the docs as a site, run `uv run zensical serve`. A push to `main` publishes them through `.github/workflows/docs.yml`.
+
 ## Rules
 
 **Structure**
