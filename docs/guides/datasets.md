@@ -30,6 +30,14 @@ Cite: Leung, Halpern, Barfoot and Liu, "The UTIAS multi-robot cooperative locali
 In code:
 
 ```python
+from pathlib import Path
+
+from slamkit.association import KnownCorrespondence
+from slamkit.datasets import MrclamLoader
+from slamkit.estimation import EkfSlam
+from slamkit.motion import UnicycleMotionModel
+from slamkit.pipeline import SlamRunner
+
 dataset = MrclamLoader(Path("..."), robot=1, time_step=0.1).load()
 result = SlamRunner(
     EkfSlam(

@@ -30,7 +30,7 @@ On 4 of the 12 seeds (3, 5, 10 and 11) the EKF's path was worse than dead reckon
 
 ## From a run to a picture
 
-Record a run, describe a figure, render it:
+Record a run, describe a figure, render it. `motion`, `associator` and `dataset` are those of [Getting started](../getting-started.md):
 
 ```python
 from pathlib import Path
@@ -122,7 +122,9 @@ The page works offline and is about 5 MB. With `embed_library=False` it is a few
 `RunAnimation` builds a film. The file name decides the format, and `.mp4` needs `ffmpeg`:
 
 ```python
-film = RunAnimation(setting, recording, events={144: "loop closes"}, stride=2).build()
+from slamkit.visualization.figures import RunAnimation
+
+film = RunAnimation(setting, recording, events={20: "half way"}, stride=8).build()
 MatplotlibRenderer(Theme.dark(), dpi=100).animate(film, Path("run.gif"))
 ```
 
