@@ -4,11 +4,10 @@ Particle gating
 How uncertain a particle takes its pose to be while it associates.
 
 Within one particle the trajectory is a fact, and only the last motion can be
-uncertain. That is right for as long as some particle is close to the truth. With
-a few dozen particles and a long loop none is: each has drifted from its own
-early map by more than its gates allow, and takes the landmarks it comes back to
-for new ones. That particle then also escapes the low weight that a poor match
-would have given it.
+uncertain. That is right for as long as some particle is close to the truth. When
+a long loop closes, often none is: each has drifted from its own early map by more
+than its gates allow, and takes the landmarks it comes back to for new ones. It
+then also escapes the low weight that a poor match would have given it.
 """
 # src/slamkit/estimation/particle/gating.py
 
@@ -45,8 +44,8 @@ class ParticleGating(ABC):
 
 
 class OwnUncertainty(ParticleGating):
-    """Each particle trusts its own trajectory. The textbook choice, and the right
-    one if there are enough particles."""
+    """Each particle trusts its own trajectory. The textbook choice, and exact in
+    the limit of infinitely many particles."""
 
     def associator[S: Space](
         self,
@@ -64,6 +63,9 @@ class SharedDrift(ParticleGating):
     how far they are apart says how far any of them may be off. Only association
     sees this. Weights and map updates stay as they are, so a particle that is
     far off now has to live with its poor matches.
+
+    A heuristic: wider gates also admit wrong matches, and the spread says too
+    little once all particles descend from one ancestor.
     """
 
     def associator[S: Space](

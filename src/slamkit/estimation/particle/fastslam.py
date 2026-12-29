@@ -41,10 +41,9 @@ class FastSlam[S: Space, C: Control](SlamEstimator[S, C]):
 
     The default ``MotionProposal`` gives FastSLAM 1.0; pass
     ``ObservationProposal()`` for FastSLAM 2.0. Without known correspondence,
-    prefer ``LateMotionProposal`` over the default, and ``SharedDrift`` gating if
-    particles are few. Resampling happens only when
-    the effective sample size drops below ``resample_threshold · num_particles``,
-    which limits particle depletion.
+    ``LateMotionProposal`` and ``SharedDrift`` gating create fewer duplicate
+    landmarks. Resampling happens only when the effective sample size drops below
+    ``resample_threshold · num_particles``, which limits particle depletion.
     """
 
     def __init__(
