@@ -124,6 +124,44 @@ class TestReading:
         assert second.x - 1.0 == pytest.approx(moved, rel=1e-3)
 
 
+class TestEdgesOnly:
+    """Several published graphs have no vertices."""
+
+    def test_poses_come_from_the_edges(self, tmp_path: Path) -> None:
+        source = square_2d(tmp_path)
+        path = tmp_path / "edges.g2o"
+        lines = source.read_text().splitlines()
+        path.write_text("\n".join(x for x in lines if x.startswith("EDGE")) + "\n")
+
+        file_format = G2oFile.detect_format(path)
+        assert isinstance(file_format, PlanarG2oFormat)
+        pose_graph = G2oFile(file_format).read(path)
+        assert len(pose_graph.values) == 4
+        assert len(pose_graph.graph) == 5  # four edges and the anchor
+        # The edges agree with each other, so chaining them already solves it.
+        assert pose_graph.graph.error(pose_graph.values) == pytest.approx(0.0)
+        corner = SE2.of(pose_graph.values[PoseKey(2)])
+        assert (corner.x, corner.y) == pytest.approx((1.0, 1.0))
+
+    def test_in_space(self, tmp_path: Path) -> None:
+        source = two_poses_3d(tmp_path, np.eye(6))
+        path = tmp_path / "edges.g2o"
+        lines = source.read_text().splitlines()
+        path.write_text("\n".join(x for x in lines if x.startswith("EDGE")) + "\n")
+
+        file_format = G2oFile.detect_format(path)
+        assert isinstance(file_format, SpatialG2oFormat)
+        pose = SE3.of(G2oFile(file_format).read(path).values[PoseKey(1)])
+        assert (pose.x, pose.y, pose.z) == pytest.approx((1.0, 2.0, 3.0))
+
+    def test_edges_that_do_not_connect_are_an_error(self, tmp_path: Path) -> None:
+        path = tmp_path / "apart.g2o"
+        omega = upper(np.eye(3))
+        path.write_text(f"EDGE_SE2 0 1 1 0 0 {omega}\nEDGE_SE2 5 6 1 0 0 {omega}\n")
+        with pytest.raises(ValueError, match=r"apart\.g2o: 2 poses .* such as x5"):
+            G2oFile(PlanarG2oFormat()).read(path)
+
+
 class TestErrorConvention:
     """``factor.error`` must agree, to first order, with g2o's own ``½ eᵀ Ω e``."""
 
@@ -226,5 +264,7 @@ class TestMalformedFiles:
     def test_empty_file(self, tmp_path: Path) -> None:
         path = tmp_path / "empty.g2o"
         path.write_text("")
-        with pytest.raises(ValueError, match="no SE2 or SE3 vertex"):
+        with pytest.raises(ValueError, match="no SE2 or SE3 vertex or edge"):
             G2oFile.detect_format(path)
+        with pytest.raises(ValueError, match="no VERTEX_SE2 or EDGE_SE2 records"):
+            G2oFile(PlanarG2oFormat()).read(path)

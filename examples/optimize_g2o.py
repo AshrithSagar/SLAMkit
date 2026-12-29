@@ -4,6 +4,9 @@ Optimise a g2o pose graph
 Reads a 2D or 3D pose graph, optimises it and reports the error before and after::
 
     uv run --extra sparse python examples/optimize_g2o.py PATH [--output OUT]
+
+``--start edges`` ignores the poses in the file and works them out from the edges.
+That helps when the file's own estimate is too far off to optimise from.
 """
 # examples/optimize_g2o.py
 
@@ -22,11 +25,15 @@ from slamkit.datasets import (
     SpatialG2oFormat,
 )
 from slamkit.estimation.graph import (
+    BetweenFactor,
     DenseSolver,
     GaussNewton,
     LevenbergMarquardt,
     LinearSolver,
     Optimizer,
+    PoseInitializer,
+    SpanningTree,
+    Values,
 )
 from slamkit.estimation.graph.sparse import SparseSolver
 
@@ -49,6 +56,7 @@ class OptimizeG2o:
         )
         parser.add_argument("--solver", choices=self.SOLVERS, default="sparse")
         parser.add_argument("--optimizer", choices=self.OPTIMIZERS, default="lm")
+        parser.add_argument("--start", choices=("file", "edges"), default="file")
         parser.add_argument("--iterations", type=int, default=50)
         self._arguments = parser.parse_args()
 
@@ -64,6 +72,8 @@ class OptimizeG2o:
     def _optimize[S: Space](self, file: G2oFile[S], path: Path) -> None:
         pose_graph = file.read(path)
         graph, values = pose_graph.graph, pose_graph.values
+        if self._arguments.start == "edges":
+            values = self._from_edges(pose_graph, SpanningTree())
         print(f"{len(values)} poses, {len(graph)} factors")
         solver = self.SOLVERS[self._arguments.solver]()
         optimizer = self.OPTIMIZERS[self._arguments.optimizer](
@@ -81,6 +91,14 @@ class OptimizeG2o:
         if output is not None:
             file.write(output, PoseGraph(graph, result.values))
             print(f"wrote {output}")
+
+    @staticmethod
+    def _from_edges[S: Space](
+        pose_graph: PoseGraph[S], initializer: PoseInitializer
+    ) -> Values[S]:
+        edges = [f for f in pose_graph.graph if isinstance(f, BetweenFactor)]
+        root = min(pose_graph.values.poses)
+        return initializer.initialize(edges, root, pose_graph.values[root])
 
 
 if __name__ == "__main__":

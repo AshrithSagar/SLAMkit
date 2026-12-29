@@ -13,6 +13,8 @@ published::
 ``Ω`` is the upper triangle of the information matrix, row by row, translation
 before rotation. Every edge, odometry or loop closure, is a ``BetweenFactor``.
 
+Some published files have edges only. Their poses are worked out from the edges.
+
 Converting the error convention
 -------------------------------
 With ``E = Z⁻¹ Xᵢ⁻¹ Xⱼ``, g2o's error is the translation of ``E`` followed by
@@ -37,11 +39,12 @@ from typing import ClassVar, final
 import numpy as np
 
 from slamkit.core.arrays import Matrix, Vector
-from slamkit.core.frames import Frame
+from slamkit.core.frames import BodyFrame, Frame, WorldFrame
 from slamkit.core.spaces import Planar, Space, Spatial
 from slamkit.datasets.records import Record, RecordFile
 from slamkit.estimation.graph.factors import BetweenFactor, PosePriorFactor
 from slamkit.estimation.graph.graph import FactorGraph
+from slamkit.estimation.graph.initialization import PoseInitializer, SpanningTree
 from slamkit.estimation.graph.values import PoseKey, Values
 from slamkit.geometry.pose import Pose
 from slamkit.geometry.se2 import SE2
@@ -154,25 +157,37 @@ class G2oFile[S: Space]:
     makes no difference: nothing else says where the graph is. With several, edges
     that disagree with them can move them, and do so visibly once they are about as
     precise as ``fixed_std``. Choose it well below the precision of the edges.
+
+    A file without any vertices gets its poses from ``initializer``, with the lowest
+    id at the origin. If it has some, an edge to a missing one is an error.
     """
 
-    def __init__(self, format: G2oFormat[S], fixed_std: float = 1e-3) -> None:
+    def __init__(
+        self,
+        format: G2oFormat[S],
+        fixed_std: float = 1e-3,
+        initializer: PoseInitializer | None = None,
+    ) -> None:
         self._format = format
         self._fixed_std = fixed_std
+        self._initializer = initializer if initializer is not None else SpanningTree()
 
     @staticmethod
     def detect_format(path: Path) -> PlanarG2oFormat | SpatialG2oFormat:
-        """The format of the space of the file's first vertex.
+        """The format of the space of the file's first vertex or edge.
 
         The two are different static types, so the caller can ``match`` on the
         result and build a ``G2oFile`` of the right space in each branch.
         """
         for record in RecordFile(path):
-            if record.fields[0] == PlanarG2oFormat.VERTEX:
-                return PlanarG2oFormat()
-            if record.fields[0] == SpatialG2oFormat.VERTEX:
-                return SpatialG2oFormat()
-        raise ValueError(f"{path}: no SE2 or SE3 vertex")
+            match record.fields[0]:
+                case PlanarG2oFormat.VERTEX | PlanarG2oFormat.EDGE:
+                    return PlanarG2oFormat()
+                case SpatialG2oFormat.VERTEX | SpatialG2oFormat.EDGE:
+                    return SpatialG2oFormat()
+                case _:
+                    pass
+        raise ValueError(f"{path}: no SE2 or SE3 vertex or edge")
 
     # ── Reading ───────────────────────────────────────────────────────────────
 
@@ -196,7 +211,7 @@ class G2oFile[S: Space]:
             else:
                 raise record.error(f"unsupported record {tag}")
         if not len(values):
-            raise ValueError(f"{path}: no {self._format.VERTEX} records")
+            values = self._initial_values(path, [edge for _, edge in edges])
 
         anchors = [key for _, key in fixed] or [min(values.poses)]
         graph = FactorGraph[S]()
@@ -213,6 +228,20 @@ class G2oFile[S: Space]:
                     raise record.error(f"unknown vertex {key.index}")
             graph.add(edge)
         return PoseGraph(graph, values)
+
+    def _initial_values(
+        self, path: Path, edges: Sequence[BetweenFactor[S]]
+    ) -> Values[S]:
+        if not edges:
+            raise ValueError(
+                f"{path}: no {self._format.VERTEX} or {self._format.EDGE} records"
+            )
+        root = min(min(edge.first, edge.second) for edge in edges)
+        origin: Pose[S, WorldFrame, BodyFrame] = edges[0].measured.geometry.identity()
+        try:
+            return self._initializer.initialize(edges, root, origin)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
 
     def _edge(self, record: Record) -> BetweenFactor[S]:
         scale = self._format.error_scale

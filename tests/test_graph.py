@@ -27,6 +27,7 @@ from slamkit.estimation.graph import (
     Ordering,
     PoseKey,
     PosePriorFactor,
+    SpanningTree,
     Values,
 )
 from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
@@ -110,7 +111,9 @@ class TestOrdering:
 
 
 @pytest.mark.parametrize(
-    "optimizer", [GaussNewton(), LevenbergMarquardt()], ids=["GN", "LM"]
+    "optimizer",
+    [GaussNewton(), LevenbergMarquardt()],
+    ids=["GN", "LM"],
 )
 class TestOptimizers:
     def test_recovers_consistent_configuration(self, optimizer: Optimizer) -> None:
@@ -134,6 +137,31 @@ class TestOptimizers:
         assert result.final_error < 1e-10
         assert np.allclose(result.values[X1].to_vector(), truth.to_vector(), atol=1e-5)
         assert np.allclose(result.values[L0].to_vector(), landmark.to_vector())
+
+
+class TestSpanningTree:
+    @staticmethod
+    def edge(first: int, second: int, x: float) -> BetweenFactor[Planar]:
+        relative = SE2[BodyFrame, BodyFrame](x, 0.0, 0.0)
+        return BetweenFactor(PoseKey(first), PoseKey(second), relative, NOISE3)
+
+    def test_takes_the_path_with_the_fewest_edges(self) -> None:
+        edges = [self.edge(0, 1, 1.0), self.edge(1, 2, 1.0), self.edge(0, 2, 5.0)]
+        root = SE2[WorldFrame, BodyFrame](10.0, 0.0, 0.0)
+        values = SpanningTree().initialize(edges, PoseKey(0), root)
+        assert [SE2.of(values[PoseKey(i)]).x for i in range(3)] == [10.0, 11.0, 15.0]
+
+    def test_follows_edges_backwards(self) -> None:
+        root = SE2[WorldFrame, BodyFrame](0.0, 0.0, math.pi / 2)
+        values = SpanningTree().initialize([self.edge(3, 7, 2.0)], PoseKey(7), root)
+        pose = SE2.of(values[PoseKey(3)])
+        assert (pose.x, pose.y) == pytest.approx((0.0, -2.0))
+
+    def test_unreachable_poses_are_an_error(self) -> None:
+        edges = [self.edge(0, 1, 1.0), self.edge(5, 6, 1.0)]
+        root = SE2[WorldFrame, BodyFrame]()
+        with pytest.raises(ValueError, match="2 poses are not connected to x0"):
+            SpanningTree().initialize(edges, PoseKey(0), root)
 
 
 class TestContradictoryReadings:

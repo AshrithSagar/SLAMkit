@@ -15,6 +15,7 @@ from slamkit.estimation.graph.factors import (
 )
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.graph_slam import GraphSlam
+from slamkit.estimation.graph.initialization import PoseInitializer, SpanningTree
 from slamkit.estimation.graph.linear import (
     DenseSolver,
     HessianBlock,
@@ -52,7 +53,9 @@ __all__ = [
     "OptimizationResult",
     "Optimizer",
     "Ordering",
+    "PoseInitializer",
     "PoseKey",
     "PosePriorFactor",
+    "SpanningTree",
     "Values",
 ]
