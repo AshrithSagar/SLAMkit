@@ -116,6 +116,18 @@ class BetweenFactor[S: Space](Factor[S]):
         self._second = second
         self._measured = measured
 
+    @property
+    def first(self) -> PoseKey:
+        return self._first
+
+    @property
+    def second(self) -> PoseKey:
+        return self._second
+
+    @property
+    def measured(self) -> Pose[S, BodyFrame, BodyFrame]:
+        return self._measured
+
     def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         xi, xj = values[self._first], values[self._second]
         residual = xi.between(xj).ominus(self._measured)
