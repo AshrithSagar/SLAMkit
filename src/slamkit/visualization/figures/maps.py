@@ -6,6 +6,7 @@ side, and one run at several moments.
 """
 # src/slamkit/visualization/figures/maps.py
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -128,6 +129,7 @@ class SnapshotFigure[S: Space](FigureBuilder):
 
     def _panel(self, step: int, name: str) -> Scene[S]:
         moment = self.recording.at(step)
+        deviation = moment.belief.position_deviation
         elements: tuple[SceneElement[S], ...] = (
             *self.setting.world(),
             self.setting.drift(moment.step),
@@ -139,7 +141,7 @@ class SnapshotFigure[S: Space](FigureBuilder):
             elements,
             self.setting.view,
             name,
-            f"σ {moment.belief.position_deviation:.2f} m",
+            "" if math.isnan(deviation) else f"σ {deviation:.2f} m",
             self._bounds(moment),
         )
 

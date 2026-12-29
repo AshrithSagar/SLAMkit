@@ -140,6 +140,13 @@ class GraphSlam[S: Space, C: Control](
     def values(self) -> Values[S]:
         return self._values
 
+    @property
+    def is_optimal(self) -> bool:
+        """Whether the values are a solution of the graph as it is now. If not, they
+        lag behind the measurements that the marginals already count, and a
+        covariance around them would promise far too much."""
+        return self._optimal
+
     def optimize(self) -> OptimizationResult[S]:
         result = self._solve(self._optimizer)
         self._optimal = True
@@ -164,7 +171,7 @@ class GraphSlam[S: Space, C: Control](
         revision = self._revision
         self._map_manager.manage(self, observations)
         changed = self._revision != revision
-        if self._optimize_every and changed and not self._optimal:
+        if self._optimize_every and changed and not self.is_optimal:
             self.optimize()
 
     def estimate(self) -> SlamEstimate[S]:
@@ -175,7 +182,7 @@ class GraphSlam[S: Space, C: Control](
             },
             pose_covariance=(
                 self._joint_covariance(self._current)
-                if self._report_covariance and self._optimal
+                if self._report_covariance and self.is_optimal
                 else None
             ),
             provisional=self.provisional_landmarks,

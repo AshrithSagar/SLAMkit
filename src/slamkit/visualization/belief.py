@@ -294,7 +294,9 @@ class ParticleSource[S: Space, C: Control](BeliefSource[S, C]):
 class GraphSource[S: Space, C: Control](BeliefSource[S, C]):
     """GraphSLAM: every pose, every landmark, and the factors between them.
 
-    Covariances take inverting the whole system, so they have to be asked for.
+    Covariances take inverting the whole system, so they have to be asked for. A
+    snapshot has them only if the graph has been solved since it last changed, just
+    as ``GraphSlam.estimate`` does.
     """
 
     _PLAUSIBLE: ClassVar[float] = 0.9973
@@ -342,7 +344,7 @@ class GraphSource[S: Space, C: Control](BeliefSource[S, C]):
     def _marginals(
         self, landmark_ids: Sequence[LandmarkId]
     ) -> tuple[Matrix | None, Mapping[LandmarkId, Matrix]]:
-        if not self._covariances:
+        if not (self._covariances and self._estimator.is_optimal):
             return None, {}
         joint = self._estimator.covariance(landmark_ids)
         start = self._estimator.current_pose.DOF

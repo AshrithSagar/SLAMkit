@@ -253,10 +253,29 @@ class TestBeliefs:
             links = [e for e in belief.structure() if isinstance(e, Links)]
             # Every factor is drawn once, except the prior, which connects nothing.
             assert sum(len(e.links) for e in links) == len(slam.graph) - 1
-            assert len(belief.landmark_covariances) == LANDMARKS
             assert len(belief.trajectory) == STEPS + 1
         assert after.error < before.error
         assert len(after.strained_constraints) < len(before.strained_constraints)
+
+    def test_graph_has_no_covariances_until_it_is_solved(
+        self, plane: Dataset[Planar, Odometry]
+    ) -> None:
+        """Its marginals would be of the solution, drawn around values that are not."""
+        slam = GraphSlam(
+            MOTION, KnownCorrespondence(), optimize_every=0, report_covariance=True
+        )
+        source = GraphSource(slam, covariances=True)
+        BeliefRecorder[Planar, Odometry].record(source, plane, every=STEPS)
+        stale = source.snapshot()
+        assert slam.estimate().pose_covariance is None
+        assert stale.pose_covariance is None
+        assert stale.landmark_covariances == {}
+        assert not any(isinstance(e, Region) for e in stale.elements())
+
+        slam.optimize()
+        solved = source.snapshot()
+        assert solved.pose_covariance is not None
+        assert len(solved.landmark_covariances) == LANDMARKS
 
 
 @pytest.mark.parametrize("theme", [Theme.light(), Theme.dark()], ids=lambda t: t.name)

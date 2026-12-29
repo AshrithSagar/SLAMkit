@@ -130,6 +130,18 @@ class TestFigures:
             assert isinstance(panel, Scene)
             np.testing.assert_allclose(panel.extent.size, 5.0)
 
+    def test_snapshots_do_not_state_an_unknown_deviation(
+        self, plane: Dataset[Planar, Odometry], setting: Setting[Planar]
+    ) -> None:
+        slam = GraphSlam(MOTION, KnownCorrespondence(), optimize_every=STEPS)
+        source = GraphSource(slam, covariances=True)
+        recording = BeliefRecorder[Planar, Odometry].record(source, plane)
+        moments = {STEPS - 1: "before", STEPS: "after"}
+        before, after = SnapshotFigure(setting, recording, moments).build()
+        assert isinstance(before, Scene) and isinstance(after, Scene)
+        assert before.note == ""
+        assert after.note.startswith("σ 0.")
+
     def test_animations_end_at_the_end(
         self, setting: Setting[Planar], ekf: Recording[Planar]
     ) -> None:

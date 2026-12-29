@@ -59,7 +59,7 @@ The source has to match the estimator:
 | `GraphSlam`          | `GraphSource`    | the constraints, and which of them are strained       |
 | any other            | `EstimateSource` | nothing; it uses only `estimate()`                    |
 
-`GraphSource(slam, covariances=True)` adds confidence regions too. That inverts the whole system at every recorded step, so combine it with `record(..., every=n)`.
+`GraphSource(slam, covariances=True)` adds confidence regions too. That inverts the whole system at every recorded step, so combine it with `record(..., every=n)`. A step only has regions if the graph was solved in it, so let `n` be a multiple of `optimize_every`.
 
 If you run the estimator yourself, pass the recorder to the runner: `SlamRunner(slam, observers=[BeliefRecorder(source)])`.
 
