@@ -3,6 +3,7 @@ from collections.abc import Collection, Sequence
 
 import numpy as np
 import pytest
+from scipy.stats import chi2
 
 from slamkit.association import (
     AssociationContext,
@@ -218,3 +219,13 @@ class TestChiSquare:
         assert ChiSquare.quantile(probability, dof) == pytest.approx(
             exact, rel=tolerance
         )
+
+    @pytest.mark.parametrize("dof", [1, 2, 3, 4, 5, 6, 9, 30, 101, 1000])
+    @pytest.mark.parametrize("probability", [1e-6, 0.025, 0.5, 0.95, 0.9999, 1 - 1e-6])
+    def test_is_exact_far_into_both_tails(self, probability: float, dof: int) -> None:
+        quantile = ChiSquare.quantile(probability, dof)
+        assert quantile == pytest.approx(float(chi2.ppf(probability, dof)), rel=1e-8)
+        assert ChiSquare.cdf(quantile, dof) == pytest.approx(probability, rel=1e-9)
+
+    def test_cdf_starts_at_zero(self) -> None:
+        assert ChiSquare.cdf(-1.0, 3) == ChiSquare.cdf(0.0, 3) == 0.0
