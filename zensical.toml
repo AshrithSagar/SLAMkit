@@ -1,0 +1,10 @@
+[project]
+site_name = "SLAMkit"
+site_description = "Landmark SLAM in typed Python, in 2D and 3D"
+repo_url = "https://github.com/AshrithSagar/SLAMkit"
+docs_dir = "docs"
+site_dir = "site"
+extra_javascript = [
+    "javascripts/mathjax.js",
+    "https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js",
+]
