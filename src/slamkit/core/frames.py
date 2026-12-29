@@ -7,10 +7,12 @@ These classes carry no data and are never instantiated. They exist purely as
 type-level tags on geometric values (``Point2[WorldFrame]``,
 ``SE2[WorldFrame, BodyFrame]``) so that mixing frames is a *static* error.
 
-Each concrete tag is ``@final`` and they are siblings under ``Frame``: with
-PEP 695 variance inference an otherwise-unused frame parameter is inferred
-covariant, so keeping the tags unrelated is what makes
-``Point2[WorldFrame]`` and ``Point2[BodyFrame]`` mutually unassignable.
+A frame parameter is *invariant*: points and poses both return and accept
+values in their own frame (``ominus`` alone does both), so mypy and pyright
+allow neither direction of subtyping. ``Point2[WorldFrame]`` is therefore not a
+``Point2[BodyFrame]``, and not a ``Point2[Frame]`` either: code that works in any
+frame takes a type parameter ``F: Frame``. The tags are ``@final`` siblings
+because no frame is a special case of another.
 """
 # src/slamkit/core/frames.py
 
@@ -27,7 +29,7 @@ __all__ = [
 
 
 class Frame(Namespace):
-    """Base of all frame tags. ``Point2[Frame]`` means "a point in *some* frame"."""
+    """Base of all frame tags; the bound of every frame type parameter."""
 
 
 @final
