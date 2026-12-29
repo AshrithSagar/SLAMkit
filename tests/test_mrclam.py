@@ -123,6 +123,35 @@ class TestMrclamLoader:
             ranges.append(sorted(places))
         assert ranges == [[6.9, 7.7], [6.0]]
 
+    def test_delayed_commands_act_later(self, tmp_path: Path) -> None:
+        loader = MrclamLoader(turning_log(tmp_path), time_step=0.25, command_delay=0.25)
+        dataset = loader.load()
+        # The first command starts to act at 0.25 s, which is where the run begins.
+        speeds = [step.control.linear for step in dataset]
+        assert speeds == pytest.approx([1.0, 3.0, 3.0])
+        assert dataset.ground_truth is not None
+        turned = SE2.of(dataset.initial_pose).angle_to(
+            SE2[WorldFrame, BodyFrame](1.0, 2.0, 3.0)
+        )
+        assert turned == pytest.approx(0.25 * (2.0 * math.pi - 6.0))
+        # Sightings keep their own time: 0.52 s is the end of the first step.
+        assert [[o.tag for o in step.observations] for step in dataset] == [
+            [6],
+            [],
+            [7],
+        ]
+
+    def test_corrections_exchange_landmarks(self, tmp_path: Path) -> None:
+        six, seven = LandmarkId(6), LandmarkId(7)
+        directory = turning_log(tmp_path)
+        loader = MrclamLoader(directory, corrections={six: seven, seven: six})
+        truth = loader.load().ground_truth
+        assert truth is not None
+        assert truth.landmarks[six] == Point2[WorldFrame](*LANDMARKS[7])
+        assert truth.landmarks[seven] == Point2[WorldFrame](*LANDMARKS[6])
+        with pytest.raises(ValueError, match="exchange"):
+            MrclamLoader(directory, corrections={six: seven})
+
     def test_duration_cuts_the_run(self, tmp_path: Path) -> None:
         loader = MrclamLoader(turning_log(tmp_path), time_step=0.25, duration=0.6)
         assert len(loader.load()) == 2

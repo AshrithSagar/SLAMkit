@@ -75,9 +75,22 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
 
     Without ``tag_observations`` the landmark identities are withheld, and the
     estimator has to associate. ``duration`` (seconds) cuts the run short.
+
+    ``command_delay`` (seconds) is how long after a command the robot moves. The
+    odometry files hold commands, not measured motion.
+
+    ``corrections`` puts landmark labels right: ``{a: b, b: a}`` says that the
+    position listed for ``a`` is that of ``b`` and the other way round. Only the
+    ground truth changes, so it matters for scoring and not for the estimate.
+    ``DATASET_1_CORRECTIONS`` is for the first recording, where every sighting of
+    11 is at the place listed for 17, and of 17 at that of 11.
     """
 
     LANDMARK_SUBJECTS: ClassVar[range] = range(6, 21)
+    DATASET_1_CORRECTIONS: ClassVar[Mapping[LandmarkId, LandmarkId]] = {
+        LandmarkId(11): LandmarkId(17),
+        LandmarkId(17): LandmarkId(11),
+    }
 
     def __init__(
         self,
@@ -88,16 +101,23 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
         bearing_std: float = 0.05,
         tag_observations: bool = True,
         duration: float | None = None,
+        command_delay: float = 0.0,
+        corrections: Mapping[LandmarkId, LandmarkId] | None = None,
     ) -> None:
         if not time_step > 0.0:
             raise ValueError("time_step must be positive")
         if duration is not None and not duration >= time_step:
             raise ValueError("duration must cover at least one step")
+        relabelled = dict(corrections) if corrections is not None else {}
+        if relabelled.keys() != set(relabelled.values()):
+            raise ValueError("corrections must exchange labels among themselves")
         self._directory = directory
         self._robot = robot
         self._time_step = time_step
         self._tag_observations = tag_observations
         self._duration = duration
+        self._command_delay = command_delay
+        self._corrections = relabelled
         self._sensor = PointSensor(
             "camera", RangeBearingModel(range_std=range_std, bearing_std=bearing_std)
         )
@@ -111,7 +131,8 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
         truth = self._robot_table("Groundtruth", 4)
         # Times are Unix seconds: measure from the start to keep their precision.
         origin = float(odometry[0, 0])
-        commands = HeldSignal(odometry[:, 0] - origin, odometry[:, 1:])
+        executed = odometry[:, 0] - origin + self._command_delay
+        commands = HeldSignal(executed, odometry[:, 1:])
         poses = TimedPoses[Planar](
             truth[:, 0] - origin,
             tuple(
@@ -120,8 +141,8 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
             ),
         )
 
-        start = max(0.0, float(truth[0, 0]) - origin)
-        end = min(float(odometry[-1, 0]), float(truth[-1, 0])) - origin
+        start = max(float(executed[0]), float(truth[0, 0]) - origin)
+        end = min(float(executed[-1]), float(truth[-1, 0]) - origin)
         if self._duration is not None:
             end = min(end, start + self._duration)
         count = math.floor((end - start) / self._time_step + 1e-6)
@@ -177,10 +198,11 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
 
     def _landmarks(self) -> Mapping[LandmarkId, Point2[WorldFrame]]:
         table = RecordFile(self._directory / "Landmark_Groundtruth.dat").table(5)
-        return {
+        listed = {
             LandmarkId(int(subject)): Point2[WorldFrame](float(x), float(y))
             for subject, x, y, _, _ in table
         }
+        return {self._corrections.get(key, key): p for key, p in listed.items()}
 
     def _robot_table(self, kind: str, columns: int) -> npt.NDArray[np.float64]:
         path = self._directory / f"Robot{self._robot}_{kind}.dat"
