@@ -8,9 +8,13 @@ Inputs that drive the robot between two timesteps.
 from abc import ABC
 from dataclasses import dataclass
 
+from slamkit.core.frames import BodyFrame
+from slamkit.geometry.se3 import SE3
+
 __all__ = [
     "Control",
     "Odometry",
+    "Odometry3",
     "VelocityCommand",
 ]
 
@@ -29,6 +33,14 @@ class Odometry(Control):
     dx: float
     dy: float
     dtheta: float
+
+
+@dataclass(frozen=True, slots=True)
+class Odometry3(Control):
+    """Measured relative motion in space: the new body frame as seen from the
+    previous one, as reported by visual or inertial odometry."""
+
+    increment: SE3[BodyFrame, BodyFrame]
 
 
 @dataclass(frozen=True, slots=True)
