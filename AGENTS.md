@@ -82,6 +82,7 @@ If a change affects accuracy, run `examples/benchmark.py` before and after, over
 
 - `type(optional scope): brief description`, in lower case and as short as it can be. Semicolons separate further points, `!` marks a breaking change. No body, no trailers.
 - One logical change per commit, and every commit passes the checks.
+- Images are in Git LFS, and every version is kept. Commit only figures that really changed, once, at the end of a piece of work.
 - Example: `feat(geometry): add SE3; add Point3`
 - Work on `develop` or a branch from it. `main` is the default branch.
 
