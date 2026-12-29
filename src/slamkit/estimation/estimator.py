@@ -169,9 +169,11 @@ class MapHypothesis[S: Space, A](AssociationContext[S]):
         associations = associator.associate(observations, self)
         for observation, association in zip(observations, associations, strict=True):
             match association:
-                case Matched(landmark_id):
+                case Matched(landmark_id) if landmark_id in self.landmark_ids():
                     self.update_landmark(observation, landmark_id)
-                case NewLandmark(landmark_id):
+                case Matched(landmark_id) | NewLandmark(landmark_id):
+                    # Matched, yet not mapped: this batch introduced it, and one
+                    # reading was not enough to place it.
                     self.introduce(observation, landmark_id)
                 case Unassociated():
                     pass

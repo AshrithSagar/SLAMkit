@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -26,7 +27,13 @@ from slamkit.estimation.particle import (
 from slamkit.evaluation import Evaluator
 from slamkit.motion import MotionModel, Odometry, OdometryMotionModel
 from slamkit.pipeline import Dataset, SlamRunner
-from slamkit.sensing import BearingModel, PointSensor, RangeBearingModel, SensingRange
+from slamkit.sensing import (
+    BearingModel,
+    PointMeasurementModel,
+    PointSensor,
+    RangeBearingModel,
+    SensingRange,
+)
 from slamkit.simulation import CircularPath, LandmarkWorld, Simulator
 
 MOTION = OdometryMotionModel(
@@ -122,6 +129,24 @@ def test_bearing_only(name: str) -> None:
     assert report.landmarks_matched >= 0.7 * len(WORLD)
     assert report.final_position_error < dead_reckoning_error(dataset)
     assert report.position_rmse < 1.0
+
+
+@pytest.mark.parametrize("name", ["ekf", "graph", "fastslam", "fastslam2"])
+@pytest.mark.parametrize(
+    "model", [RangeBearingModel(0.1, 0.02), BearingModel(0.02)], ids=["rb", "bearing"]
+)
+def test_two_sensors_may_introduce_a_landmark_together(
+    name: str, model: PointMeasurementModel[Planar, Any]
+) -> None:
+    """The second reading is matched to a landmark that the first one has only just
+    introduced, or, if it is a bearing, could not even place yet."""
+    sensors = [PointSensor(side, model) for side in ("left", "right")]
+    dataset = Simulator(WORLD, MOTION, sensors, np.random.default_rng(0)).run(
+        PATH.odometry()[:8]
+    )
+    slam = ESTIMATORS[name](MOTION, KnownCorrespondence())
+    result = SlamRunner(slam, runtime_checks=False).run(dataset)
+    assert len(result.final.landmarks) > 0
 
 
 def test_fastslam2_survives_with_a_single_particle() -> None:

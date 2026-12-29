@@ -103,15 +103,16 @@ class ObservationProposal(PoseProposal):
     ) -> None:
         # Associate against the pose *prior*: its uncertainty widens the gates.
         associations = associator.associate(observations, particle)
+        mapped = set(particle.landmark_ids())
         for observation, association in zip(observations, associations, strict=True):
-            if isinstance(association, Matched):
+            if isinstance(association, Matched) and association.landmark_id in mapped:
                 particle.condition_pose(observation, association.landmark_id)
         particle.sample_pose(rng)
         for observation, association in zip(observations, associations, strict=True):
             match association:
-                case Matched(landmark_id):
+                case Matched(landmark_id) if landmark_id in particle.landmark_ids():
                     particle.correct_landmark(observation, landmark_id)
-                case NewLandmark(landmark_id):
+                case Matched(landmark_id) | NewLandmark(landmark_id):
                     particle.introduce(observation, landmark_id)
                 case _:
                     pass
