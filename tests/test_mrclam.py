@@ -141,6 +141,22 @@ class TestMrclamLoader:
             [7],
         ]
 
+    def test_sightings_are_spaced_by_landmark(self, tmp_path: Path) -> None:
+        times = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+        directory = Fixture(tmp_path).robot(
+            odometry=[(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
+            truth=[(0.0, 0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0)],
+            measurements=[(t, 72, 1.0 + t, 0.0) for t in times] + [(0.4, 27, 3.0, 0.0)],
+        )
+
+        def seen(interval: float) -> list[list[int | None]]:
+            loader = MrclamLoader(directory, sighting_interval=interval)
+            return [[o.tag for o in step.observations] for step in loader.load()]
+
+        assert sum(6 in step for step in seen(0.0)) == len(times)
+        # The other landmark, seen in between, has a clock of its own.
+        assert seen(0.3) == [[6], [], [], [6, 7], [], [], [6], [], [], []]
+
     def test_corrections_exchange_landmarks(self, tmp_path: Path) -> None:
         six, seven = LandmarkId(6), LandmarkId(7)
         directory = turning_log(tmp_path)

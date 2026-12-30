@@ -69,6 +69,12 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
     barcode decides that, even if it is then withheld. A shorter ``time_step``
     keeps more sightings.
 
+    ``sighting_interval`` (seconds) drops a sighting of a landmark that comes sooner
+    than that after the last one kept. The camera's errors last: a range that is off
+    is off by the same in the next frame, and mostly still a second later. Estimators
+    take every sighting for new evidence, so many alike make them far too sure. As
+    above, the barcode decides, even if it is then withheld.
+
     The dataset does not state the sensor's noise: ``range_std`` (metres) and
     ``bearing_std`` (radians) are starting points to tune. The camera is taken to
     sit at the robot's origin, facing forward.
@@ -103,6 +109,7 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
         duration: float | None = None,
         command_delay: float = 0.0,
         corrections: Mapping[LandmarkId, LandmarkId] | None = None,
+        sighting_interval: float = 0.0,
     ) -> None:
         if not time_step > 0.0:
             raise ValueError("time_step must be positive")
@@ -118,6 +125,7 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
         self._duration = duration
         self._command_delay = command_delay
         self._corrections = relabelled
+        self._sighting_interval = sighting_interval
         self._sensor = PointSensor(
             "camera", RangeBearingModel(range_std=range_std, bearing_std=bearing_std)
         )
@@ -191,10 +199,21 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
                 seen = by_step.setdefault(step, {})
                 if subject not in seen or sighting.delay < seen[subject].delay:
                     seen[subject] = sighting
-        return {
-            step: [sighting.observation for sighting in seen.values()]
-            for step, seen in by_step.items()
-        }
+        return self._spaced(by_step)
+
+    def _spaced(
+        self, by_step: Mapping[int, Mapping[int, _Sighting]]
+    ) -> Mapping[int, Sequence[PointObservation[Planar, RangeBearing]]]:
+        """Without the sightings that follow another of their landmark too soon."""
+        gap = self._sighting_interval / self._time_step - 1e-6
+        last: dict[int, int] = {}
+        kept: dict[int, list[PointObservation[Planar, RangeBearing]]] = {}
+        for step in sorted(by_step):
+            for subject, sighting in by_step[step].items():
+                if subject not in last or step - last[subject] >= gap:
+                    last[subject] = step
+                    kept.setdefault(step, []).append(sighting.observation)
+        return kept
 
     def _landmarks(self) -> Mapping[LandmarkId, Point2[WorldFrame]]:
         table = RecordFile(self._directory / "Landmark_Groundtruth.dat").table(5)
