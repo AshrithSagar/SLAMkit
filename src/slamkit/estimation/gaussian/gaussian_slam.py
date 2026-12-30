@@ -12,7 +12,7 @@ models are linearised is a pluggable ``Linearizer``. ``EkfSlam`` and
 # src/slamkit/estimation/gaussian/gaussian_slam.py
 
 from collections.abc import Collection, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -23,12 +23,17 @@ from slamkit.core.ids import LandmarkId
 from slamkit.core.spaces import Space
 from slamkit.estimation.belief import LandmarkBelief, PriorMap
 from slamkit.estimation.estimator import MapHypothesis, SlamEstimate, SlamEstimator
+from slamkit.estimation.gaussian.errors import ErrorPersistence, IndependentErrors
 from slamkit.estimation.gaussian.linearizer import (
     AnalyticLinearizer,
     Linearizer,
     UnscentedLinearizer,
 )
-from slamkit.estimation.gaussian.state import GaussianSlamState, PoseStamp
+from slamkit.estimation.gaussian.state import (
+    GaussianSlamState,
+    PoseStamp,
+    SightingError,
+)
 from slamkit.estimation.management.base import KeepEverything, MapManager
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
@@ -51,6 +56,15 @@ __all__ = [
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class _ErrorAtPlacement:
+    """How a new landmark depends on the lasting error of the sighting it is from."""
+
+    key: SightingError
+    spread: Matrix
+    wrt_error: Matrix
+
+
 class GaussianSlam[S: Space, C: Control](
     SlamEstimator[S, C], MapHypothesis[S, PoseStamp]
 ):
@@ -62,6 +76,11 @@ class GaussianSlam[S: Space, C: Control](
     correlated with everything that its position depends on. At most
     ``max_past_poses`` are kept, because each one makes every update slower.
     Beyond that the oldest goes, and with it the pending sightings from there.
+
+    ``errors`` says whether the errors of a sensor last from one sighting to the next.
+    If they do, the filter estimates them too. The state then holds one more small
+    vector for every landmark that was seen lately. That applies to landmarks that a
+    single sighting can place; the sightings that triangulate one count as independent.
 
     ``loss`` weakens a sighting that disagrees with the belief. A filter judges it
     once, by the belief at that moment. So if the belief is wrong and too sure of
@@ -80,6 +99,7 @@ class GaussianSlam[S: Space, C: Control](
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
         loss: RobustLoss | None = None,
+        errors: ErrorPersistence | None = None,
     ) -> None:
         if max_past_poses < 1:
             raise ValueError("max_past_poses must be at least 1")
@@ -90,6 +110,7 @@ class GaussianSlam[S: Space, C: Control](
         self._associator = associator
         self._linearizer = linearizer
         self._loss = loss if loss is not None else SquaredLoss()
+        self._errors = errors if errors is not None else IndependentErrors()
         pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
             if initial_pose is not None
@@ -117,6 +138,7 @@ class GaussianSlam[S: Space, C: Control](
                 self._motion_model, state.pose, state.pose_covariance, control
             )
         )
+        state.fade_errors(self._errors.retention)
 
     def update(self, observations: Sequence[Observation[S]]) -> None:
         self.assimilate(observations, self._associator)
@@ -161,12 +183,19 @@ class GaussianSlam[S: Space, C: Control](
         self, observation: Observation[S], landmark_id: LandmarkId
     ) -> None:
         linearization = self.linearize(observation, landmark_id)
-        self._condition(
-            linearization.innovation,
-            self._state.embed(linearization, landmark_id),
-            linearization.noise_covariance,
-            self._loss,
-        )
+        innovation, noise = linearization.innovation, linearization.noise_covariance
+        lasting = self._lasting(observation)
+        if lasting is None:
+            h = self._state.embed(linearization, landmark_id)
+        else:
+            key = SightingError(landmark_id, observation.sensor_name)
+            if key not in self._state.sighting_errors:
+                self._state.add_error(key, lasting)
+            h = self._state.embed(linearization, landmark_id)
+            h[:, self._state.error_block(key)] = np.eye(linearization.dim)
+            innovation = Vector(innovation - self._state.sighting_errors[key])
+            noise = Matrix(noise - lasting)
+        self._condition(innovation, h, noise, self._loss)
 
     def add_landmark(
         self,
@@ -178,12 +207,17 @@ class GaussianSlam[S: Space, C: Control](
         as its position depends on them, then learn what the sightings say about
         these poses. Together that is all there is in the sightings."""
         stamps = [sighting.anchor for sighting in sightings]
-        self._state.augment(
-            landmark_id,
-            placement.position,
-            self._state.embed_poses(stamps, placement.wrt_poses),
-            placement.measurement_covariance,
-        )
+        covariance = placement.measurement_covariance
+        error = self._error_at_placement(landmark_id, placement, sightings)
+        if error is not None:
+            self._state.add_error(error.key, error.spread)
+        dependence = self._state.embed_poses(stamps, placement.wrt_poses)
+        if error is not None:
+            dependence[:, self._state.error_block(error.key)] = error.wrt_error
+            covariance = Matrix(
+                covariance - Covariance.propagate(error.wrt_error, error.spread)
+            )
+        self._state.augment(landmark_id, placement.position, dependence, covariance)
         constraint = placement.constraint
         if constraint is not None:
             self._condition(
@@ -216,6 +250,34 @@ class GaussianSlam[S: Space, C: Control](
         self._state.drop(landmark_id)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _lasting(self, observation: Observation[S]) -> Matrix | None:
+        """The covariance of the part of its noise that lasts, if any does."""
+        share = self._errors.share
+        return Matrix(share * observation.noise_covariance) if share else None
+
+    def _error_at_placement(
+        self,
+        landmark_id: LandmarkId,
+        placement: LandmarkPlacement[S],
+        sightings: Sequence[Sighting[S, PoseStamp]],
+    ) -> _ErrorAtPlacement | None:
+        """If one sighting has placed the landmark, its lasting error is in the
+        position too, and the next sighting will be off by the same."""
+        if len(sightings) != 1:
+            return None
+        (sighting,) = sightings
+        lasting = self._lasting(sighting.observation)
+        if lasting is None:
+            return None
+        # ``z = h(l) + e``, so a reading that is ``e`` too large puts ``l`` off by
+        # ``(∂h/∂l)⁻¹ e``.
+        seen = sighting.observation.linearize(sighting.pose, placement.position)
+        return _ErrorAtPlacement(
+            SightingError(landmark_id, sighting.observation.sensor_name),
+            lasting,
+            Matrix(-np.linalg.inv(seen.wrt_landmark)),
+        )
 
     def _recall(self, sighting: Sighting[S, PoseStamp]) -> Sighting[S, PoseStamp]:
         return replace(sighting, pose=self._state.pose_at(sighting.anchor))
@@ -262,6 +324,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
         loss: RobustLoss | None = None,
+        errors: ErrorPersistence | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -274,6 +337,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             prior_map,
             max_past_poses,
             loss,
+            errors,
         )
 
 
@@ -296,6 +360,7 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
         loss: RobustLoss | None = None,
+        errors: ErrorPersistence | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -308,4 +373,5 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             prior_map,
             max_past_poses,
             loss,
+            errors,
         )

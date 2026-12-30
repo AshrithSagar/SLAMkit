@@ -15,6 +15,10 @@ corrected along with everything else. It lets a landmark that several poses
 have seen enter the map with its exact correlation to all of them. Clones are
 bookkeeping, not map: ``landmarks`` and ``joint_covariance`` leave them out.
 
+A *sighting error* is what the sightings of one landmark by one sensor are off by
+at the moment, as far as it lasts (see ``ErrorPersistence``). It fades from motion to
+motion and is bookkeeping too.
+
 The pose is kept on its manifold and the covariance in its (right) tangent
 space, so this is an error-state filter: corrections are retracted with ``⊕``
 rather than added to a parameter vector.
@@ -23,6 +27,7 @@ rather than added to a parameter vector.
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import ClassVar
 
 import numpy as np
 
@@ -39,6 +44,7 @@ from slamkit.sensing.observation import MeasurementLinearization
 __all__ = [
     "GaussianSlamState",
     "PoseStamp",
+    "SightingError",
 ]
 
 
@@ -49,8 +55,31 @@ class PoseStamp:
     motions: int
 
 
+@dataclass(frozen=True, slots=True)
+class SightingError:
+    """The lasting error in one sensor's sightings of one landmark."""
+
+    landmark_id: LandmarkId
+    sensor_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Fading:
+    """The mean of a lasting error, and the spread it returns to if left alone."""
+
+    mean: Vector
+    spread: Matrix
+
+
+type _Variable = LandmarkId | PoseStamp | SightingError
+
+
 class GaussianSlamState[S: Space]:
     """Mean (a pose, landmark positions, clones) and joint covariance."""
+
+    _NEGLIGIBLE: ClassVar[float] = 0.01
+    """Correlations, and means in standard deviations, below which a sighting error
+    counts as forgotten."""
 
     def __init__(
         self, pose: Pose[S, WorldFrame, BodyFrame], pose_covariance: Matrix
@@ -61,7 +90,8 @@ class GaussianSlamState[S: Space]:
         self._now = PoseStamp(0)
         self._clones: dict[PoseStamp, Pose[S, WorldFrame, BodyFrame]] = {}
         self._pose_block = slice(0, pose.DOF)
-        self._blocks: dict[LandmarkId | PoseStamp, slice[int, int]] = {}
+        self._errors: dict[SightingError, _Fading] = {}
+        self._blocks: dict[_Variable, slice[int, int]] = {}
         self._covariance: Matrix = Matrix(pose_covariance, dtype=np.float64)
 
     # ── Read access ───────────────────────────────────────────────────────────
@@ -76,7 +106,7 @@ class GaussianSlamState[S: Space]:
 
     @property
     def covariance(self) -> Matrix:
-        """Of everything, clones included."""
+        """Of everything, clones and sighting errors included."""
         return self._covariance
 
     @property
@@ -141,6 +171,45 @@ class GaussianSlamState[S: Space]:
 
     # ── Mutation ──────────────────────────────────────────────────────────────
 
+    @property
+    def sighting_errors(self) -> Mapping[SightingError, Vector]:
+        return {key: error.mean for key, error in self._errors.items()}
+
+    def error_block(self, key: SightingError) -> slice[int, int]:
+        return self._blocks[key]
+
+    def add_error(self, key: SightingError, spread: Matrix) -> None:
+        """Append an error that nothing is known of but its ``spread``."""
+        dof = spread.shape[0]
+        self._grow(key, Matrix(np.zeros((dof, self.dim))), spread)
+        self._errors[key] = _Fading(Vector(np.zeros(dof)), spread)
+
+    def fade_errors(self, retention: float) -> None:
+        """Let every sighting error shrink to ``retention`` of itself, and as much new
+        error come in as keeps its spread. Drop those that nothing is left of: they
+        would only make the state larger."""
+        for key, error in list(self._errors.items()):
+            block = self._blocks[key]
+            self._covariance[block, :] *= retention
+            self._covariance[:, block] *= retention
+            self._covariance[block, block] += (1.0 - retention**2) * error.spread
+            self._errors[key] = _Fading(Vector(retention * error.mean), error.spread)
+            if self._is_forgotten(block, self._errors[key]):
+                self._shrink(key)
+                del self._errors[key]
+
+    def _is_forgotten(self, block: slice[int, int], error: _Fading) -> bool:
+        """Whether leaving out an error would change next to nothing. It is not enough
+        that nothing is known of the error itself: that is so for one that has just
+        come in, while the landmark placed by its sighting depends on it entirely."""
+        deviations = np.sqrt(np.diag(error.spread))
+        if np.any(np.abs(error.mean) > self._NEGLIGIBLE * deviations):
+            return False
+        others = np.sqrt(np.diag(self._covariance))
+        shared = self._covariance[block, :] / np.outer(deviations, others)
+        shared[:, block] -= error.spread / np.outer(deviations, deviations)
+        return bool(np.all(np.abs(shared) < self._NEGLIGIBLE))
+
     def propagate(self, motion: MotionLinearization[S]) -> None:
         """``x ← g(x, u)``; ``P_xx ← F P_xx Fᵀ + Q``, ``P_xm ← F P_xm``. Landmarks
         and clones are static."""
@@ -182,10 +251,11 @@ class GaussianSlamState[S: Space]:
         """Marginalise a landmark out. What it has taught the rest of the state stays."""
         self._shrink(landmark_id)
         del self._landmarks[landmark_id]
+        for key in [key for key in self._errors if key.landmark_id == landmark_id]:
+            self._shrink(key)
+            del self._errors[key]
 
-    def _grow(
-        self, key: LandmarkId | PoseStamp, dependence: Matrix, covariance: Matrix
-    ) -> None:
+    def _grow(self, key: _Variable, dependence: Matrix, covariance: Matrix) -> None:
         """Append the rows and columns of a new variable."""
         n = self.dim
         block = slice(n, n + covariance.shape[0])
@@ -203,7 +273,7 @@ class GaussianSlamState[S: Space]:
         self._covariance = Covariance.symmetrize(Matrix(grown))
         self._blocks[key] = block
 
-    def _shrink(self, key: LandmarkId | PoseStamp) -> None:
+    def _shrink(self, key: _Variable) -> None:
         """Delete the rows and columns of a variable."""
         block = self._blocks.pop(key)
         indices = list(range(block.start, block.stop))
@@ -226,4 +296,7 @@ class GaussianSlamState[S: Space]:
             )
         for stamp, clone in self._clones.items():
             self._clones[stamp] = clone.oplus(Vector(delta[self._blocks[stamp]]))
+        for key, error in self._errors.items():
+            mean = Vector(error.mean + delta[self._blocks[key]])
+            self._errors[key] = _Fading(mean, error.spread)
         self._covariance = Covariance.symmetrize(covariance)

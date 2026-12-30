@@ -1,6 +1,6 @@
 # 16. Drop sightings whose errors repeat
 
-**Status:** accepted
+**Status:** accepted for estimators other than EKF and UKF, which can [estimate the lasting error](0017-estimate-errors-that-last.md) instead
 
 ## Context
 
