@@ -6,7 +6,8 @@ Probabilistic constraints between graph variables.
 A factor is a residual ``r(x)`` with Gaussian noise ``Σ``; the graph minimises
 ``½ Σ_f ‖r_f(x)‖²_Σf``. Each concrete factor implements only ``evaluate``
 (its raw residual and right-perturbation Jacobians); whitening and
-linearisation are shared.
+linearisation are shared, and so is an optional ``RobustLoss``, which replaces the
+square for factors whose measurement may be plainly wrong.
 
 The factor types needed for landmark SLAM reuse the very same building
 blocks the filters use:
@@ -18,6 +19,7 @@ blocks the filters use:
 """
 # src/slamkit/estimation/graph/factors.py
 
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -30,6 +32,7 @@ from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.probability.gaussian import GaussianNoise
+from slamkit.probability.robust import RobustLoss, SquaredLoss
 from slamkit.sensing.observation import Observation
 
 __all__ = [
@@ -53,9 +56,15 @@ class LinearizedFactor:
 
 
 class Factor[S: Space](ABC):
-    """A residual over ``keys`` with Gaussian ``noise``."""
+    """A residual over ``keys`` with Gaussian ``noise``, judged by ``loss``."""
 
-    def __init__(self, keys: tuple[Key, ...], noise: GaussianNoise) -> None:
+    def __init__(
+        self,
+        keys: tuple[Key, ...],
+        noise: GaussianNoise,
+        loss: RobustLoss | None = None,
+    ) -> None:
+        self._loss = loss if loss is not None else SquaredLoss()
         self._keys = keys
         self._noise = noise
 
@@ -73,17 +82,21 @@ class Factor[S: Space](ABC):
 
     def linearize(self, values: Values[S]) -> LinearizedFactor:
         residual, jacobians = self.evaluate(values)
+        whitened = self._noise.whiten(residual)
+        scale = math.sqrt(self._loss.weight(float(whitened @ whitened)))
         return LinearizedFactor(
             keys=self._keys,
-            residual=self._noise.whiten(residual),
-            jacobians=tuple(self._noise.whiten_jacobian(j) for j in jacobians),
+            residual=Vector(scale * whitened),
+            jacobians=tuple(
+                Matrix(scale * self._noise.whiten_jacobian(j)) for j in jacobians
+            ),
         )
 
     def error(self, values: Values[S]) -> float:
-        """``½ ‖r‖²_Σ``."""
+        """``½ ρ(‖r‖²_Σ)``; without a robust loss, ``½ ‖r‖²_Σ``."""
         residual, _ = self.evaluate(values)
         whitened = self._noise.whiten(residual)
-        return 0.5 * float(whitened @ whitened)
+        return self._loss.cost(float(whitened @ whitened))
 
 
 class PosePriorFactor[S: Space](Factor[S]):
@@ -153,9 +166,14 @@ class LandmarkObservationFactor[S: Space](LandmarkFactor[S]):
     """``r = h(x, l) ⊖ z``: one observation of one landmark from one pose."""
 
     def __init__(
-        self, pose: PoseKey, landmark: LandmarkKey, observation: Observation[S]
+        self,
+        pose: PoseKey,
+        landmark: LandmarkKey,
+        observation: Observation[S],
+        loss: RobustLoss | None = None,
     ) -> None:
-        super().__init__((pose, landmark), GaussianNoise(observation.noise_covariance))
+        noise = GaussianNoise(observation.noise_covariance)
+        super().__init__((pose, landmark), noise, loss)
         self._pose = pose
         self._landmark = landmark
         self._observation = observation
@@ -165,7 +183,9 @@ class LandmarkObservationFactor[S: Space](LandmarkFactor[S]):
         return self._landmark
 
     def about(self, landmark: LandmarkKey) -> LandmarkObservationFactor[S]:
-        return LandmarkObservationFactor(self._pose, landmark, self._observation)
+        return LandmarkObservationFactor(
+            self._pose, landmark, self._observation, self._loss
+        )
 
     def evaluate(self, values: Values[S]) -> tuple[Vector, tuple[Matrix, ...]]:
         linearization = self._observation.linearize(

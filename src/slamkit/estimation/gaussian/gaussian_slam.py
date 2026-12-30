@@ -40,6 +40,7 @@ from slamkit.initialization.base import (
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
 from slamkit.probability.covariance import Covariance
+from slamkit.probability.robust import RobustLoss, SquaredLoss
 from slamkit.probability.unscented import UnscentedTransform
 from slamkit.sensing.observation import MeasurementLinearization, Observation
 
@@ -61,6 +62,10 @@ class GaussianSlam[S: Space, C: Control](
     correlated with everything that its position depends on. At most
     ``max_past_poses`` are kept, because each one makes every update slower.
     Beyond that the oldest goes, and with it the pending sightings from there.
+
+    ``loss`` weakens a sighting that disagrees with the belief. A filter judges it
+    once, by the belief at that moment. So if the belief is wrong and too sure of
+    itself, it is the correct sightings that are weakened.
     """
 
     def __init__(
@@ -74,6 +79,7 @@ class GaussianSlam[S: Space, C: Control](
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
+        loss: RobustLoss | None = None,
     ) -> None:
         if max_past_poses < 1:
             raise ValueError("max_past_poses must be at least 1")
@@ -83,6 +89,7 @@ class GaussianSlam[S: Space, C: Control](
         self._motion_model = motion_model
         self._associator = associator
         self._linearizer = linearizer
+        self._loss = loss if loss is not None else SquaredLoss()
         pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
             if initial_pose is not None
@@ -158,6 +165,7 @@ class GaussianSlam[S: Space, C: Control](
             linearization.innovation,
             self._state.embed(linearization, landmark_id),
             linearization.noise_covariance,
+            self._loss,
         )
 
     def add_landmark(
@@ -219,11 +227,21 @@ class GaussianSlam[S: Space, C: Control](
         self._forget_sightings(needed[: -self._max_past_poses])
         self._state.retain_poses(needed[-self._max_past_poses :])
 
-    def _condition(self, innovation: Vector, h: Matrix, r: Matrix) -> None:
-        """The Kalman update, with the Joseph-form covariance for numerical robustness."""
+    def _condition(
+        self, innovation: Vector, h: Matrix, r: Matrix, loss: RobustLoss | None = None
+    ) -> None:
+        """The Kalman update, with the Joseph-form covariance for numerical robustness.
+
+        A weight ``w`` below one enlarges ``S`` to ``S / w``, as if the measurement had
+        that much more noise. The correction then shrinks by exactly ``w``.
+        """
         state = self._state
         p = state.covariance
-        s = Covariance.propagate(h, p) + r
+        s = Matrix(Covariance.propagate(h, p) + r)
+        if loss is not None:
+            distance = float(innovation @ np.linalg.solve(s, innovation))
+            excess = Matrix((1.0 / loss.weight(distance) - 1.0) * s)
+            r, s = Matrix(r + excess), Matrix(s + excess)
         gain = np.linalg.solve(s, h @ p).T
         i_kh = np.eye(state.dim) - gain @ h
         corrected = i_kh @ p @ i_kh.T + gain @ r @ gain.T
@@ -243,6 +261,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
+        loss: RobustLoss | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -254,6 +273,7 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             map_manager,
             prior_map,
             max_past_poses,
+            loss,
         )
 
 
@@ -275,6 +295,7 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
         max_past_poses: int = 20,
+        loss: RobustLoss | None = None,
     ) -> None:
         super().__init__(
             motion_model,
@@ -286,4 +307,5 @@ class UkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             map_manager,
             prior_map,
             max_past_poses,
+            loss,
         )

@@ -52,6 +52,7 @@ from slamkit.initialization.base import (
 from slamkit.motion.controls import Control
 from slamkit.motion.model import MotionModel
 from slamkit.probability.gaussian import GaussianNoise
+from slamkit.probability.robust import RobustLoss
 from slamkit.sensing.observation import MeasurementLinearization, Observation
 
 __all__ = [
@@ -80,6 +81,9 @@ class GraphSlam[S: Space, C: Control](
     not followed by a full optimisation. A single iteration is enough to keep up:
     ``LevenbergMarquardt(max_iterations=1)``.
 
+    ``loss`` limits how much a sighting may pull when it disagrees with the rest. The
+    motion is always judged by the square.
+
     Whenever two landmarks are merged, and after a map manager has removed some, the
     graph is re-solved. If you disabled automatic optimisation you have to do that
     too, after every single merge: a manager that merges several at once would
@@ -99,6 +103,7 @@ class GraphSlam[S: Space, C: Control](
         interim_optimizer: Optimizer | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
+        loss: RobustLoss | None = None,
     ) -> None:
         if optimize_every < 0:
             raise ValueError("optimize_every must be non-negative")
@@ -110,6 +115,7 @@ class GraphSlam[S: Space, C: Control](
         self._optimize_every = optimize_every
         self._interim_optimizer = interim_optimizer
         self._report_covariance = report_covariance
+        self._loss = loss
         self._updates = 0
         self._optimal = False
         self._revision = 0
@@ -222,7 +228,7 @@ class GraphSlam[S: Space, C: Control](
     ) -> None:
         self._add_factor(
             LandmarkObservationFactor(
-                self._current, LandmarkKey(landmark_id), observation
+                self._current, LandmarkKey(landmark_id), observation, self._loss
             )
         )
 
@@ -239,7 +245,9 @@ class GraphSlam[S: Space, C: Control](
         self._values.set_landmark(key, placement.position)
         for sighting in sightings:
             self._add_factor(
-                LandmarkObservationFactor(sighting.anchor, key, sighting.observation)
+                LandmarkObservationFactor(
+                    sighting.anchor, key, sighting.observation, self._loss
+                )
             )
 
     def add_known_landmark(
