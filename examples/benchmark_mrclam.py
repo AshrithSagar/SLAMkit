@@ -1,24 +1,24 @@
 """
 Benchmark on UTIAS MRCLAM
 =========================
-Runs the estimators over whole recordings of all five robots, with the default
-settings and with calibrated ones::
+Runs the estimators over whole recordings of all five robots, with several
+settings::
 
-    uv run --extra sparse python examples/benchmark_mrclam.py PATH --dataset-1
+    uv run --extra sparse python examples/benchmark_mrclam.py \\
+        data/mrclam/MRCLAM_Dataset[1-3] \\
+        --calibrate data/mrclam/MRCLAM_Dataset6 data/mrclam/MRCLAM_Dataset7
 
-The odometry of each robot is calibrated on the ground truth of the *other* four,
-so no robot is scored with numbers that its own ground truth went into. The delay
-of the commands and the camera's noise are the same for all, and were read off the
-ground truth of all five.
+The slip of each robot is fitted on its own drives in the recordings given to
+``--calibrate``. Do not benchmark on those: the noise was chosen there too.
 
 Landmark identities are known.
 """
 # examples/benchmark_mrclam.py
 
 import argparse
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import ClassVar, Self
 
@@ -85,45 +85,60 @@ class Slip:
 @dataclass(frozen=True, slots=True)
 class Settings:
     name: str
-    command_delay: float
-    bearing_std: float
-    motion_model: UnicycleMotionModel
+    motion_model: UnicycleMotionModel = field(default_factory=UnicycleMotionModel)
+    command_delay: float = 0.0
+    range_std: float = 0.15
+    bearing_std: float = 0.05
+    sighting_interval: float = 0.0
+
+    DELAY: ClassVar[float] = 0.2
 
     @classmethod
-    def default(cls) -> Self:
-        return cls("default", 0.0, 0.05, UnicycleMotionModel())
-
-    @classmethod
-    def calibrated(cls, slip: Slip, delay: float) -> Self:
-        """The motion noise is what is left over after ``Slip.fit``: 0.01 m and
-        0.03 rad in a second, at typical speeds."""
+    def calibrated(cls, slip: Slip) -> Self:
+        """Noise as large as the errors of single steps and single sightings."""
         model = UnicycleMotionModel(
             0.4, 0.4, linear_scale=slip.linear, angular_scale=slip.angular
         )
-        return cls("calibrated", delay, 0.02, model)
+        return cls("calibrated", model, cls.DELAY, bearing_std=0.02)
+
+    @classmethod
+    def cautious(cls, slip: Slip) -> Self:
+        """Allows for errors that last: few sightings, each with more noise, and a
+        robot that also turns a little when it is told to drive straight."""
+        model = UnicycleMotionModel(
+            0.4, 0.4, 0.02, linear_scale=slip.linear, angular_scale=slip.angular
+        )
+        return cls("cautious", model, cls.DELAY, 0.25, 0.05, 5.0)
+
+
+@dataclass(frozen=True, slots=True)
+class Score:
+    where_it_is: EvaluationReport
+    aligned: EvaluationReport
+    nees: tuple[float, ...]
+    """Of the pose, every ten seconds."""
 
 
 @dataclass(frozen=True, slots=True)
 class Trial:
     path: Path
-    dataset_1: bool
     robot: int
     estimator: str
     settings: Settings
 
     def load(self) -> Dataset[Planar, VelocityCommand]:
+        first = self.path.name == "MRCLAM_Dataset1"
         return MrclamLoader(
             self.path,
             robot=self.robot,
+            range_std=self.settings.range_std,
             bearing_std=self.settings.bearing_std,
             command_delay=self.settings.command_delay,
-            corrections=(
-                MrclamLoader.DATASET_1_CORRECTIONS if self.dataset_1 else None
-            ),
+            corrections=MrclamLoader.DATASET_1_CORRECTIONS if first else None,
+            sighting_interval=self.settings.sighting_interval,
         ).load()
 
-    def run(self) -> tuple[EvaluationReport, EvaluationReport]:
-        """Scored where it is, and aligned."""
+    def run(self) -> Score:
         dataset = self.load()
         truth = dataset.ground_truth
         assert truth is not None
@@ -152,69 +167,83 @@ class Trial:
                 model, KnownCorrespondence(), start
             )
             result = SlamRunner(estimator, runtime_checks=False).run(dataset)
-        return (
+        nees = [
+            Evaluator.pose_nees(estimate.pose, estimate.pose_covariance, true)
+            for estimate, true in zip(
+                result.estimates[99::100], truth.trajectory[100::100], strict=True
+            )
+            if estimate.pose_covariance is not None
+        ]
+        return Score(
             Evaluator().evaluate(result, truth),
             Evaluator(alignment=BestFit()).evaluate(result, truth),
+            tuple(nees),
         )
 
 
 class BenchmarkMrclam:
+    SETTINGS: ClassVar[dict[str, Callable[[Slip], Settings]]] = {
+        "default": lambda _: Settings("default"),
+        "calibrated": Settings.calibrated,
+        "cautious": Settings.cautious,
+    }
+
     def __init__(self) -> None:
-        parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("path", type=Path, help="directory of the .dat files")
-        parser.add_argument("--dataset-1", action="store_true")
-        parser.add_argument("--command-delay", type=float, default=0.2)
+        parser = argparse.ArgumentParser(
+            description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        )
+        parser.add_argument("paths", type=Path, nargs="+", help="recordings to run")
+        parser.add_argument(
+            "--calibrate", type=Path, nargs="+", required=True, help="other recordings"
+        )
         parser.add_argument(
             "--estimators", nargs="+", choices=RunMrclam.ESTIMATORS, default=["ekf"]
         )
+        parser.add_argument(
+            "--settings", nargs="+", choices=self.SETTINGS, default=list(self.SETTINGS)
+        )
         parser.add_argument("--workers", type=int, default=2)
         self._arguments = parser.parse_args()
+        if shared := {*self._arguments.paths} & {*self._arguments.calibrate}:
+            parser.error(f"in both sets: {', '.join(map(str, shared))}")
 
     def run(self) -> None:
         arguments = self._arguments
-        slips = self._slips()
+        slips = {robot: self._slip(robot) for robot in ROBOTS}
         for robot, slip in slips.items():
             print(f"robot {robot}: {slip.linear:.3f} of v, {slip.angular:.3f} of ω")
         trials = [
-            Trial(arguments.path, arguments.dataset_1, robot, estimator, settings)
+            Trial(path, robot, estimator, self.SETTINGS[name](slips[robot]))
             for estimator in arguments.estimators
-            for calibrated in (False, True)
+            for name in arguments.settings
+            for path in arguments.paths
             for robot in ROBOTS
-            for settings in [
-                Settings.calibrated(slips[robot], arguments.command_delay)
-                if calibrated
-                else Settings.default()
-            ]
         ]
-        print("estimator settings   robot |   ATE  aligned |   map  aligned |   NEES")
+        print(
+            "estimator settings   recording       robot |   ATE  aligned |   map  "
+            "aligned | NEES mean  median"
+        )
         with ProcessPoolExecutor(arguments.workers) as pool:
-            for trial, (raw, aligned) in zip(
-                trials, pool.map(Trial.run, trials), strict=True
-            ):
+            for trial, score in zip(trials, pool.map(Trial.run, trials), strict=True):
+                raw, aligned = score.where_it_is, score.aligned
+                nees = score.nees if score.nees else (float("nan"),)
                 print(
-                    f"{trial.estimator:<9} {trial.settings.name:<10} {trial.robot:>5} | "
+                    f"{trial.estimator:<9} {trial.settings.name:<10} "
+                    f"{trial.path.name:<15} {trial.robot:>5} | "
                     f"{raw.position_rmse:5.3f}    {aligned.position_rmse:5.3f} | "
                     f"{raw.landmark_rmse:5.3f}    {aligned.landmark_rmse:5.3f} | "
-                    f"{raw.pose_nees:6.1f}",
+                    f"{np.mean(nees):9.1f} {np.median(nees):7.1f}",
                     flush=True,
                 )
 
-    def _slips(self) -> Mapping[int, Slip]:
-        """For each robot, fitted on the others."""
-        arguments = self._arguments
-        settings = replace(Settings.default(), command_delay=arguments.command_delay)
-        datasets = {
-            robot: Trial(
-                arguments.path, arguments.dataset_1, robot, "ekf", settings
-            ).load()
-            for robot in ROBOTS
-        }
-        return {
-            robot: Slip.fit(
-                [data for other, data in datasets.items() if other != robot]
-            )
-            for robot in ROBOTS
-        }
+    def _slip(self, robot: int) -> Slip:
+        delayed = Settings("delayed", command_delay=Settings.DELAY)
+        return Slip.fit(
+            [
+                Trial(path, robot, "ekf", delayed).load()
+                for path in self._arguments.calibrate
+            ]
+        )
 
 
 if __name__ == "__main__":

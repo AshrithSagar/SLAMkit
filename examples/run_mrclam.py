@@ -90,6 +90,12 @@ class RunMrclam:
         parser.add_argument(
             "--command-delay", type=float, default=0.0, help="seconds; try 0.2"
         )
+        parser.add_argument(
+            "--sighting-interval",
+            type=float,
+            default=0.0,
+            help="least time between two sightings of a landmark, in seconds; try 5",
+        )
         parser.add_argument("--linear-scale", type=float, default=1.0)
         parser.add_argument("--angular-scale", type=float, default=1.0)
         parser.add_argument(
@@ -104,6 +110,9 @@ class RunMrclam:
         )
         parser.add_argument("--linear-noise", type=float, default=0.05)
         parser.add_argument("--angular-noise", type=float, default=0.05)
+        parser.add_argument(
+            "--noise-floor", type=float, default=1e-3, help="on speed and turn rate"
+        )
         self._arguments = parser.parse_args()
 
     def run(self) -> None:
@@ -118,6 +127,7 @@ class RunMrclam:
             tag_observations=known,
             duration=arguments.duration or None,
             command_delay=arguments.command_delay,
+            sighting_interval=arguments.sighting_interval,
             corrections=(
                 MrclamLoader.DATASET_1_CORRECTIONS if arguments.dataset_1 else None
             ),
@@ -131,6 +141,7 @@ class RunMrclam:
             UnicycleMotionModel(
                 arguments.linear_noise,
                 arguments.angular_noise,
+                arguments.noise_floor,
                 linear_scale=arguments.linear_scale,
                 angular_scale=arguments.angular_scale,
             ),
