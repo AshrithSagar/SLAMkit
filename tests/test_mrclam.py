@@ -157,6 +157,15 @@ class TestMrclamLoader:
         # The other landmark, seen in between, has a clock of its own.
         assert seen(0.3) == [[6], [], [], [6, 7], [], [], [6], [], [], []]
 
+    def test_first_command_may_be_stamped_too_late(self, tmp_path: Path) -> None:
+        directory = Fixture(tmp_path).robot(
+            odometry=[(0.1, 9.0, 0.0), (0.0, 1.0, 0.0), (0.5, 1.0, 0.0)],
+            truth=[(0.0, 0.0, 0.0, 0.0), (0.5, 0.5, 0.0, 0.0)],
+            measurements=[(0.1, 72, 1.0, 0.0)],
+        )
+        dataset = MrclamLoader(directory).load()
+        assert [step.control.linear for step in dataset] == pytest.approx([1.0] * 5)
+
     def test_corrections_exchange_landmarks(self, tmp_path: Path) -> None:
         six, seven = LandmarkId(6), LandmarkId(7)
         directory = turning_log(tmp_path)

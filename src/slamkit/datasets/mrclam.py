@@ -135,7 +135,7 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
         return self._sensor
 
     def load(self) -> Dataset[Planar, VelocityCommand]:
-        odometry = self._robot_table("Odometry", 3)
+        odometry = self._in_order(self._robot_table("Odometry", 3))
         truth = self._robot_table("Groundtruth", 4)
         # Times are Unix seconds: measure from the start to keep their precision.
         origin = float(odometry[0, 0])
@@ -222,6 +222,13 @@ class MrclamLoader(DatasetLoader[Planar, VelocityCommand]):
             for subject, x, y, _, _ in table
         }
         return {self._corrections.get(key, key): p for key, p in listed.items()}
+
+    @staticmethod
+    def _in_order(table: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+        """Without a first record that is stamped later than the second, as in every
+        odometry file of the ninth recording. Disorder further on stays an error."""
+        late = len(table) > 1 and table[0, 0] > table[1, 0]
+        return table[1:] if late else table
 
     def _robot_table(self, kind: str, columns: int) -> npt.NDArray[np.float64]:
         path = self._directory / f"Robot{self._robot}_{kind}.dat"
