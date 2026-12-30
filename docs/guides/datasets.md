@@ -32,7 +32,7 @@ Four things to know about the real logs. The numbers are for recordings 1 to 8:
 - **Landmarks 11 and 17 are exchanged in the first recording.** `--dataset-1` puts the ground truth right. Without it, the map looks metres wrong although it is not.
 - **Score with `--align` too.** A robot that turns before it has a map gets its heading slightly wrong, and then the whole map is turned.
 
-The ninth recording is different: hardly any delay, much more slip in turns, and many wrong sightings.
+The ninth recording is different: hardly any delay and much more slip in turns. Its ground truth is wrong for minutes at a time, so do not trust scores on it.
 
 `examples/benchmark_mrclam.py` runs all five robots over several recordings, and fits the slip on others.
 

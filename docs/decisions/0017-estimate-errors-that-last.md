@@ -22,6 +22,7 @@ A landmark placed by a single sighting is off by that sighting's lasting error, 
 ## Consequences
 
 - With simulated errors of this kind the pose NEES is 2.8 ± 0.1, where 3 is right. Ignoring them it is 7, and the path error is about 15% larger.
+- On the MRCLAM recordings it is a compromise: slightly more accurate than dropping sightings, and less honest about the error. See the [results](../results/mrclam.md).
 - The state grows by one small vector for each landmark seen lately, and updates get slower accordingly.
 - `share` and `duration` have to be known. A recording with ground truth shows them.
 - `duration` counts motions, not seconds, because motion models need not know the time.
