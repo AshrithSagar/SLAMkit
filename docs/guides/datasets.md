@@ -1,6 +1,6 @@
 # Running on real datasets
 
-SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The g2o reader has been run on [published graphs](../results/pose-graphs.md). The MRCLAM reader has been run on the [first recording](../results/mrclam.md).
+SLAMkit reads two kinds of recording: the UTIAS MRCLAM robot logs, and pose graphs in the g2o format. The data is not part of this repository and nothing downloads it for you. The g2o reader has been run on [published graphs](../results/pose-graphs.md). The MRCLAM reader has been run on the [real recordings](../results/mrclam.md).
 
 ```sh
 uv sync --all-groups --extra sparse
@@ -25,13 +25,16 @@ uv run --extra sparse python examples/run_mrclam.py PATH --duration 0   # the wh
 
 By default only the first 120 seconds are run, at steps of 0.1 s. The noise options (`--range-std`, `--bearing-std`, `--linear-noise`, `--angular-noise`) are starting points, not values from the dataset; tune them.
 
-Three things to know about the real logs, all measured on the first recording:
+Four things to know about the real logs. The numbers are for recordings 1 to 8:
 
+- **Errors last for seconds.** A range that is off is off by the same in the next frame. Taken as independent, the sightings make every filter far too sure. `--sighting-interval 5` keeps one in five seconds, and `--noise-floor 0.02` allows for a robot that turns a little when told to drive straight.
 - **The robots move about 0.2 s after the logged command,** and only by about nine tenths of it. The odometry files hold commands, not measurements. `--command-delay 0.2 --linear-scale 0.91 --angular-scale 0.92` allows for that.
-- **Landmarks 11 and 17 are exchanged in the first recording.** `--dataset-1` puts the ground truth right. Without it, the map looks metres wrong although it is not. The other recordings have not been checked.
+- **Landmarks 11 and 17 are exchanged in the first recording.** `--dataset-1` puts the ground truth right. Without it, the map looks metres wrong although it is not.
 - **Score with `--align` too.** A robot that turns before it has a map gets its heading slightly wrong, and then the whole map is turned.
 
-`examples/benchmark_mrclam.py PATH` runs all five robots and calibrates each on the other four.
+The ninth recording is different: hardly any delay, much more slip in turns, and many wrong sightings.
+
+`examples/benchmark_mrclam.py` runs all five robots over several recordings, and fits the slip on others.
 
 Cite: Leung, Halpern, Barfoot and Liu, "The UTIAS multi-robot cooperative localization and mapping dataset", *IJRR* 30(8), 2011.
 

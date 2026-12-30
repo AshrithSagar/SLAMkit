@@ -19,3 +19,4 @@ Why the library is the way it is: what the problem was, what was decided, and wh
 | 13 | [The linearizer separates EKF and UKF](0013-the-linearizer-separates-ekf-and-ukf.md) | Analytic derivatives or sigma points, same filter |
 | 14 | [Landmark initialisation is a strategy of its own](0014-initialisation-is-a-strategy-of-its-own.md) | Sightings wait in one place until an initialiser can place the landmark, at once or by triangulation |
 | 15 | [Damp every variable the same](0015-damp-every-variable-the-same.md) | Scaled damping holds back the very motion that closes a loop |
+| 16 | [Drop sightings whose errors repeat](0016-drop-sightings-whose-errors-repeat.md) | Counting one error many times makes a filter far too sure |
