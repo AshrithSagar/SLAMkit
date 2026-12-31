@@ -19,7 +19,10 @@ from slamkit.estimation.particle.proposal import (
 )
 from slamkit.estimation.particle.resampling import (
     MultinomialResampler,
+    PositionalResampler,
     Resampler,
+    ResidualResampler,
+    StratifiedResampler,
     SystematicResampler,
 )
 
@@ -33,7 +36,10 @@ __all__ = [
     "Particle",
     "ParticleGating",
     "PoseProposal",
+    "PositionalResampler",
     "Resampler",
+    "ResidualResampler",
     "SharedDrift",
+    "StratifiedResampler",
     "SystematicResampler",
 ]

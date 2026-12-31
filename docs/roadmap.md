@@ -41,7 +41,6 @@ In rough order of use. Most have a place prepared for them:
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
 | A start for pose graphs that solves for the rotations first              | `PoseInitializer`                     |
 | Iterated EKF                                                             | `Linearizer`                          |
-| Better resampling for FastSLAM, against depletion                        | `Resampler`                           |
 | A Schur-complement or incremental solver                                 | `LinearSolver`, `Optimizer`           |
 | Range-only sensors, with an initialiser that needs no ray                | `Observation`, `LandmarkInitializer`  |
 

@@ -86,6 +86,17 @@ print(len(fast.particles[0].landmarks), "landmarks in the first one")
 
 The weakness is _depletion_. After enough copying, all particles descend from one ancestor. They then agree about the past, right or wrong, and their spread says little about the real error. The very large NEES values in the [results](../results/index.md) are typical of that. The estimate is the pose and map of the heaviest particle, so it can jump when another takes over.
 
+Which particles are copied is up to the `Resampler`. All of them copy a particle in proportion to its weight on average, and differ in how much is left to chance:
+
+| Resampler              | Draws                                                                   |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `MultinomialResampler` | Each particle on its own. The most chance of all                        |
+| `StratifiedResampler`  | One from each of N equal parts of the total weight                      |
+| `SystematicResampler`  | N evenly spaced positions with one random offset. The default           |
+| `ResidualResampler`    | The whole copies for certain, and only what is left over at random      |
+
+Less chance means that fewer good particles are lost for no reason. It does not cure depletion: a particle with a low weight still goes.
+
 ## Everything: GraphSLAM
 
 The graph has a node for each pose and each landmark. Each control and each reading is a _factor_ between two nodes, which says where they should be relative to each other. The estimate is the arrangement that violates all of them least:
