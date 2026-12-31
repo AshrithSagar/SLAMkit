@@ -265,6 +265,7 @@ class TestOpposedRays:
             assert placement.position.distance_to(landmark) < 2.0
             for sighting in sightings:
                 ray = sighting.observation.ray(sighting.pose)
+                assert ray is not None
                 assert ray.depth_of(placement.position) > 0.0
 
     def test_are_no_obstacle_beside_a_view_from_the_side(

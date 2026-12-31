@@ -24,6 +24,7 @@ from slamkit.core.spaces import Space
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.geometry.ray import Ray
+from slamkit.geometry.sphere import Sphere
 from slamkit.probability.covariance import Covariance
 from slamkit.probability.gaussian import Gaussian
 from slamkit.sensing.measurement import Measurement
@@ -206,10 +207,20 @@ class PointSensor[S: Space, M: Measurement[Any]](Sensor[S]):
 
     def ray(
         self, measurement: M, pose: Pose[S, WorldFrame, BodyFrame]
-    ) -> Ray[S, WorldFrame]:
+    ) -> Ray[S, WorldFrame] | None:
+        direction = self._model.direction(measurement)
+        if direction is None:
+            return None
         sensor_pose = pose @ self._extrinsic
-        direction = Vector(sensor_pose.rotation @ self._model.direction(measurement))
-        return Ray(sensor_pose.position, direction)
+        return Ray(sensor_pose.position, Vector(sensor_pose.rotation @ direction))
+
+    def sphere(
+        self, measurement: M, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> Sphere[S, WorldFrame] | None:
+        distance = self._model.distance(measurement)
+        if distance is None:
+            return None
+        return Sphere((pose @ self._extrinsic).position, distance)
 
     def measure(
         self,
@@ -283,8 +294,13 @@ class PointObservation[S: Space, M: Measurement[Any]](Observation[S]):
     ) -> LandmarkInitialization[S] | None:
         return self._sensor.initialize_landmark(self._measurement, pose)
 
-    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
+    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame] | None:
         return self._sensor.ray(self._measurement, pose)
+
+    def sphere(
+        self, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> Sphere[S, WorldFrame] | None:
+        return self._sensor.sphere(self._measurement, pose)
 
     def covers(
         self, pose: Pose[S, WorldFrame, BodyFrame], landmark: Point[S, WorldFrame]

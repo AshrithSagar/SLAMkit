@@ -20,12 +20,12 @@ flowchart BT
 | Package          | Responsibility                               | Main types                                                                                                                       |
 | ---------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `core`           | Typed arrays, frame and space tags, ids      | `Vec3`, `Matrix`, `WorldFrame`, `BodyFrame`, `SensorFrame`, `Planar`, `Spatial`, `LandmarkId`                                    |
-| `geometry`       | Values on manifolds, typed by frame          | `Manifold`, `Pose[S, To, From]` (`SE2`, `SE3`), `Point[S, F]` (`Point2`, `Point3`), `Ray`, `ManifoldMean`, `NumericalJacobian`   |
+| `geometry`       | Values on manifolds, typed by frame          | `Manifold`, `Pose[S, To, From]` (`SE2`, `SE3`), `Point[S, F]` (`Point2`, `Point3`), `Ray`, `Sphere`, `ManifoldMean`, `NumericalJacobian`   |
 | `probability`    | Gaussians in their roles in SLAM             | `Gaussian`, `Innovation`, `GaussianNoise`, `UnscentedTransform`, `ChiSquare`                                                     |
 | `sensing`        | What a sensor measures, and how              | `Measurement`, `PointMeasurementModel[S, M]`, `InvertiblePointMeasurementModel[S, M]`, `PointSensor[S, M]`, `Observation[S]`     |
 | `motion`         | How the robot moves                          | `MotionModel[S, C]`, `OdometryMotionModel`, `OdometryMotionModel3`, `UnicycleMotionModel`                                        |
 | `association`    | Which landmark was seen                      | `DataAssociator`, `AssociationContext`, `KnownCorrespondence`, `NearestNeighbor`, `JointCompatibility`                           |
-| `initialization` | When and where new landmarks enter the map   | `LandmarkInitializer`, `LandmarkPlacement`, `SingleShotInitializer`, `TriangulatingInitializer`, `FallbackInitializer`           |
+| `initialization` | When and where new landmarks enter the map   | `LandmarkInitializer`, `LandmarkPlacement`, `SingleShotInitializer`, `TriangulatingInitializer`, `TrilateratingInitializer`, `FallbackInitializer`           |
 | `estimation`     | What differs between SLAM variants           | `SlamEstimator[S, C]`, `MapHypothesis[S, A]`, `MapManager`, `PriorMap`, `GaussianSlam`, `FastSlam`, `GraphSlam`                  |
 | `pipeline`       | A run as data, and what drives it            | `Dataset`, `SlamRunner`, `RunResult`, `RunObserver`                                                                              |
 | `simulation`     | Made-up worlds with ground truth             | `LandmarkWorld`, `CircularPath`, `HelixPath`, `Simulator`                                                                        |

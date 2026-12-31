@@ -12,8 +12,10 @@ need, all of which return plain vectors, matrices and geometry --
 * ``linearize``           : the residual plus its Jacobians (EKF, graphs);
 * ``initialize_landmark`` : the inverse model ``l = h⁻¹(x, z)``, if one reading
                             fixes the landmark (``None`` for bearing-only);
-* ``ray``                 : the half-line the reading confines the landmark to
-                            (delayed initialisation by triangulation);
+* ``ray``                 : the half-line the reading confines the landmark to, if
+                            any (delayed initialisation by triangulation);
+* ``sphere``              : the sphere, in the plane the circle, that it confines the
+                            landmark to, if any (the same, by trilateration);
 * ``covers``              : whether the sensor that made the reading would also
                             have seen a landmark elsewhere (negative evidence).
 
@@ -36,6 +38,7 @@ from slamkit.core.spaces import Space
 from slamkit.geometry.point import Point
 from slamkit.geometry.pose import Pose
 from slamkit.geometry.ray import Ray
+from slamkit.geometry.sphere import Sphere
 
 __all__ = [
     "LandmarkInitialization",
@@ -116,8 +119,16 @@ class Observation[S: Space](ABC):
         """The landmark this reading implies, or ``None`` if one reading cannot fix it."""
 
     @abstractmethod
-    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame]:
-        """The world-frame half-line from the sensor along which the landmark lies."""
+    def ray(self, pose: Pose[S, WorldFrame, BodyFrame]) -> Ray[S, WorldFrame] | None:
+        """The world-frame half-line from the sensor along which the landmark lies, or
+        ``None`` if the reading gives no direction."""
+
+    def sphere(
+        self, pose: Pose[S, WorldFrame, BodyFrame]
+    ) -> Sphere[S, WorldFrame] | None:
+        """The sphere around the sensor, in world coordinates, on which the landmark
+        lies, or ``None`` if the reading gives no distance."""
+        return None
 
     @abstractmethod
     def covers(

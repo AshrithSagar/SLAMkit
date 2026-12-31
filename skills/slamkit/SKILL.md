@@ -122,7 +122,7 @@ For FastSLAM, pass `gating=SharedDrift()` and, for version 1.0, `proposal=LateMo
 
 **Map manager:** none with tags. Without tags, the sequence in the recipe above.
 
-**In 3D** use `OdometryMotionModel3`, and `RangeBearingElevationModel`, `CartesianModel3` or `DirectionModel`. The estimators and associators are the same.
+**In 3D** use `OdometryMotionModel3`, and `RangeBearingElevationModel`, `CartesianModel3`, `DirectionModel` or `RangeModel3`. The estimators and associators are the same.
 
 ## Common mistakes
 
@@ -135,7 +135,8 @@ For FastSLAM, pass `gating=SharedDrift()` and, for version 1.0, `proposal=LateMo
 - **`optimize_every=0` without calling `slam.optimize()`.** The result is dead reckoning.
 - **`optimize_every=0` with a merging map manager.** The graph is then not solved between merges, and the manager works with outdated positions.
 - **Expecting a covariance from `GraphSlam`.** Set `report_covariance=True`; only estimates made right after an optimisation have it. The same goes for `GraphSource(slam, covariances=True)` in figures.
-- **Bearing-only sensors without tags.** A landmark that is not in the map yet cannot be recognised, so it never gets in.
+- **Range-only sensors with the default initialiser.** Their landmarks never get in. Pass `initializer=TrilateratingInitializer()`.
+- **Bearing-only or range-only sensors without tags.** A landmark that is not in the map yet cannot be recognised, so it never gets in.
 - **A pruner without `Confirmation`.** No landmark is ever confirmed, and good ones get removed.
 - **Judging by one seed.** Use the [benchmark](../../docs/guides/benchmarking.md).
 

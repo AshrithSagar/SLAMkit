@@ -8,7 +8,7 @@ Every part that can vary is an abstract class. Write a subclass and pass it in; 
 | a motion model            | `MotionModel[S, C]`: `increment`, `increment_covariance`                                                                                                                | every estimator, simulation                                      |
 | an associator             | `DataAssociator.associate`                                                                                                                                              | every estimator                                                  |
 | a map manager             | `MapManager.manage`                                                                                                                                                     | every estimator                                                  |
-| a landmark initialiser    | `LandmarkInitializer.initialize`                                                                                                                                        | every estimator                                                  |
+| a landmark initialiser    | `LandmarkInitializer.initialize`, or `DelayedInitializer` if it has to wait: where the landmark may be, and when to believe it                                          | every estimator                                                  |
 | a Gaussian filter variant | `Linearizer`, for a cubature filter, say                                                                                                                                | `GaussianSlam`                                                   |
 | a particle filter variant | `PoseProposal`, `ParticleGating`, `Resampler` (or `PositionalResampler`, if it only picks positions)                                                                    | `FastSlam`                                                       |
 | an optimiser or solver    | `Optimizer`, `LinearSolver`, `Damping`                                                                                                                                  | `GraphSlam`                                                      |
@@ -144,7 +144,7 @@ print(Evaluator().evaluate(result, truth))
 ATE  0.200 m | heading  2.05° | final  0.053 m | map RMSE  0.252 m (10/10 matched, 10 estimated) | NEES    2.6
 ```
 
-A sensor that gives no distance, only a direction, derives from `PointMeasurementModel`. It leaves out the two `unproject` methods and implements `direction` instead. A sensor that gives a distance but no direction does not fit yet: `direction` is required, because delayed initialisation needs a ray.
+A sensor that gives no distance, only a direction, derives from `PointMeasurementModel`. It leaves out the two `unproject` methods and implements `direction` instead. One that gives a distance but no direction implements `distance`, and needs a `TrilateratingInitializer` in the estimator.
 
 ## A motion model
 

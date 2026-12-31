@@ -7,11 +7,12 @@ A ``PointMeasurementModel[S, M]`` only knows how a point *already expressed in t
 sensor's frame* maps to a reading ``M``:
 
     project   : Point[S, SensorFrame] → M      (with ∂M/∂p)
-    direction : M → unit vector in SensorFrame (the ray the reading allows)
+    direction : M → unit vector in SensorFrame (the ray the reading allows), if any
+    distance  : M → how far away the point is  (the sphere the reading allows), if any
 
 An ``InvertiblePointMeasurementModel[S, M]`` additionally recovers the point from
-a single reading -- range-bearing and cartesian sensors can, a bearing-only
-sensor cannot:
+a single reading -- range-bearing and cartesian sensors can, a bearing-only or
+range-only sensor cannot:
 
     unproject : M → Point[S, SensorFrame]      (with ∂p/∂M)
 
@@ -40,6 +41,7 @@ from slamkit.sensing.measurement import (
     Bearing,
     Direction,
     Measurement,
+    Range,
     RangeBearing,
     RangeBearingElevation,
     RelativePosition,
@@ -55,6 +57,8 @@ __all__ = [
     "PointMeasurementModel",
     "RangeBearingElevationModel",
     "RangeBearingModel",
+    "RangeModel",
+    "RangeModel3",
 ]
 
 
@@ -113,9 +117,15 @@ class PointMeasurementModel[S: Space, M: Measurement[Any]](Situated[S]):
     def project_jacobian(self, point: Point[S, SensorFrame]) -> Matrix:
         """``∂h/∂p``, shape ``(dim, point DOF)``."""
 
-    @abstractmethod
-    def direction(self, measurement: M) -> Vector:
-        """The unit direction, in the sensor frame, along which the point lies."""
+    def direction(self, measurement: M) -> Vector | None:
+        """The unit direction, in the sensor frame, along which the point lies, or
+        ``None`` if the reading does not tell."""
+        return None
+
+    def distance(self, measurement: M) -> float | None:
+        """How far from the sensor the point lies, or ``None`` if the reading does not
+        tell."""
+        return None
 
 
 class InvertiblePointMeasurementModel[S: Space, M: Measurement[Any]](
@@ -134,6 +144,34 @@ class InvertiblePointMeasurementModel[S: Space, M: Measurement[Any]](
     def direction(self, measurement: M) -> Vector:
         point = self.unproject(measurement).to_vector()
         return Vector(point / np.linalg.norm(point))
+
+    def distance(self, measurement: M) -> float:
+        return math.hypot(*self.unproject(measurement).to_vector())
+
+
+class _RangeOnlyModel[S: Space](PointMeasurementModel[S, Range]):
+    """Distance only, in any space. Not invertible: landmarks seen by this sensor alone
+    must be trilaterated from several places (see ``slamkit.initialization``)."""
+
+    def __init__(self, range_std: float) -> None:
+        super().__init__(Covariance.diagonal(range_std))
+
+    def project(self, point: Point[S, SensorFrame]) -> Range:
+        return Range(math.hypot(*point.to_vector()))
+
+    def project_jacobian(self, point: Point[S, SensorFrame]) -> Matrix:
+        return Matrix([_LineOfSight.to(*point.to_vector()).direction])
+
+    def distance(self, measurement: Range) -> float:
+        return measurement.distance
+
+
+class RangeModel(InPlane, _RangeOnlyModel[Planar]):
+    """Distance only, in the plane: the landmark is somewhere on a circle."""
+
+
+class RangeModel3(InSpace, _RangeOnlyModel[Spatial]):
+    """Distance only, in space: the landmark is somewhere on a sphere."""
 
 
 class RangeBearingModel(InPlane, InvertiblePointMeasurementModel[Planar, RangeBearing]):

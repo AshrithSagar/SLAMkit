@@ -162,7 +162,7 @@ An estimate is _consistent_ if its errors are as large as its covariance says. T
 
 - **Start with the EKF.** It is the fastest here and does well when landmarks can be told apart.
 - **GraphSLAM** when you need the whole trajectory, when linearisation errors matter, or when association is hard. In our 2D benchmark it had the lowest average error in every scenario, with a lidar and with a bearing-only camera.
-- **The iterated EKF** ends each update at the most likely state, which pays when a reading is precise and the prediction is not. Otherwise it is close to the EKF: over ten short simulated runs with tags the median path error was 0.31 m instead of 0.37 m in the plane, and 0.47 m instead of 0.44 m in space.
+- **The iterated EKF** ends each update at the most likely state, which pays when a reading is precise and the prediction is not. Otherwise it is close to the EKF: over ten short simulated runs with tags the median path error was 0.31 m instead of 0.37 m in the plane, and 0.47 m instead of 0.44 m in space. With range-only sensors it did worse, at 0.51 m instead of 0.40 m over twenty runs.
 - **The UKF** needs no Jacobians. In our benchmarks it was as accurate as the EKF with tags and several times slower. Without tags it diverged on one 2D seed of ten.
 - **FastSLAM** can hold several explanations at once, one per particle. In our benchmarks, with 20 particles, it was less accurate than the EKF and GraphSLAM, with and without tags.
 

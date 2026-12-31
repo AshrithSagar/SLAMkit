@@ -11,11 +11,14 @@ from slamkit.initialization.base import (
     PoseConstraint,
     Sighting,
 )
+from slamkit.initialization.delayed import DelayedInitializer
 from slamkit.initialization.fallback import FallbackInitializer
 from slamkit.initialization.single_shot import SingleShotInitializer
 from slamkit.initialization.triangulation import TriangulatingInitializer
+from slamkit.initialization.trilateration import TrilateratingInitializer
 
 __all__ = [
+    "DelayedInitializer",
     "FallbackInitializer",
     "LandmarkInitializer",
     "LandmarkPlacement",
@@ -23,4 +26,5 @@ __all__ = [
     "Sighting",
     "SingleShotInitializer",
     "TriangulatingInitializer",
+    "TrilateratingInitializer",
 ]

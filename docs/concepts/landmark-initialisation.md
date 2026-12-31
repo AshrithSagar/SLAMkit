@@ -52,7 +52,42 @@ x = 4: [4. 3.], spread 0.09 m
 
 The rays give a first guess. A few damped Gauss-Newton steps on the readings themselves then refine it. If they do not settle, or the result is not clearly in front of every viewpoint, the landmark keeps waiting.
 
-`FallbackInitializer` tries several initialisers in turn. The default, `FallbackInitializer.standard()`, is the single shot first and triangulation second. It suits any mix of sensors, so you rarely have to choose.
+`FallbackInitializer` tries several initialisers in turn. The default, `FallbackInitializer.standard()`, is the single shot first and triangulation second. It suits any mix of sensors that give a direction.
+
+## Later, without a direction
+
+A distance leaves a circle around the sensor, or in space a sphere. Three circles meet in one point, unless their centres are on a line. A robot that drives straight cannot tell left from right, however often it measures. `TrilateratingInitializer` waits until the path has bent enough that the mirror image of the landmark fits clearly worse:
+
+```python
+from slamkit.initialization import TrilateratingInitializer
+from slamkit.sensing import RangeModel
+
+beacon = PointSensor("beacon", RangeModel(range_std=0.05))
+trilateration = TrilateratingInitializer()
+
+for turn in (0.0, 0.2):  # straight, then along an arc
+    pose = SE2[WorldFrame, BodyFrame]()
+    seen: list[Sighting[Planar, None]] = []
+    for step in range(8):
+        reading = beacon.predict_measurement(pose, landmark)
+        seen.append(Sighting(pose, PointObservation(beacon, reading), None))
+        placement = trilateration.initialize(seen)
+        if placement is not None:
+            print(
+                f"turn {turn}: {placement.position.to_vector().round(2)}, step {step}"
+            )
+            break
+        pose = pose @ SE2[BodyFrame, BodyFrame](1.0, 0.0, turn)
+    else:
+        print(f"turn {turn}: still waiting after {len(seen)} readings")
+```
+
+```text
+turn 0.0: still waiting after 8 readings
+turn 0.2: [4. 3.], step 4
+```
+
+It is not part of the default, so pass it to the estimator: `EkfSlam(..., initializer=TrilateratingInitializer())`. A robot that also has a camera takes `FallbackInitializer(TriangulatingInitializer(), TrilateratingInitializer())`.
 
 ## What the filter has to remember
 
@@ -109,6 +144,7 @@ More sightings than it takes to place a landmark hold a little extra: the rays o
 
 - **Pending landmarks need tags.** A landmark that is not in the map yet cannot be recognised by an associator. Without tags, sightings of it are never put together.
 - **A landmark straight ahead has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
+- **Distances alone need a path that bends more than the odometry drifts.** In space that means up and down too. Otherwise the landmark may be put on the wrong side, and estimators hardly recover from that. In simulated runs in the plane it happened to none of 193. In space, with odometry that drifted by 1 m while the robot climbed 1.7 m, it happened to 23 of 120.
 - **Filters are still too sure of themselves when the noise is high.** They linearise once and cannot come back to it. In our benchmark the median pose NEES of the EKF is 9 in the plane and 16 in space, where about 2.4 and 5.3 would be right. With less noise the effect disappears. See [the results](../results/bearing-only.md).
 
 **See also:** decisions [8](../decisions/0008-clone-the-poses-pending-landmarks-were-seen-from.md) and [14](../decisions/0014-initialisation-is-a-strategy-of-its-own.md). **Next:** [Map management](map-management.md).

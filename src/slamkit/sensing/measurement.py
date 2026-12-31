@@ -25,6 +25,7 @@ __all__ = [
     "Bearing",
     "Direction",
     "Measurement",
+    "Range",
     "RangeBearing",
     "RangeBearingElevation",
     "RelativePosition",
@@ -130,6 +131,24 @@ class Bearing(Measurement["Bearing"]):
 
     def ominus(self, other: Bearing) -> Vector:
         return Vector([Angle.wrap(self.angle - other.angle)])
+
+
+@dataclass(frozen=True, slots=True)
+class Range(Measurement["Range"]):
+    """Distance to a point only (an ultra-wideband or acoustic beacon, the strength of
+    a radio signal). One reading does not fix the point: it only constrains it to a
+    circle around the sensor, or in space to a sphere."""
+
+    distance: float
+
+    DOF: ClassVar[int] = 1
+
+    def to_vector(self) -> Vector:
+        return Vector([self.distance])
+
+    @classmethod
+    def from_vector(cls, vector: Vector) -> Self:
+        return cls(float(vector[0]))
 
 
 @dataclass(frozen=True, slots=True)

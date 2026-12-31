@@ -50,11 +50,13 @@ RangeBearing(range=4.0, bearing=0.0)
 | `RangeBearingModel`          | `RangeBearing`          | plane | yes                            |
 | `CartesianModel`             | `RelativePosition`      | plane | yes                            |
 | `BearingModel`               | `Bearing`               | plane | no                             |
+| `RangeModel`                 | `Range`                 | plane | no                             |
 | `RangeBearingElevationModel` | `RangeBearingElevation` | space | yes                            |
 | `CartesianModel3`            | `RelativePosition3`     | space | yes                            |
 | `DirectionModel`             | `Direction`             | space | no                             |
+| `RangeModel3`                | `Range`                 | space | no                             |
 
-Where one reading is enough, the model is an `InvertiblePointMeasurementModel` and can run backwards, from reading to point. A camera cannot: it sees a direction and no distance. Landmarks seen only by a camera [have to wait](landmark-initialisation.md).
+Where one reading is enough, the model is an `InvertiblePointMeasurementModel` and can run backwards, from reading to point. A camera cannot: it sees a direction and no distance. Nor can a radio beacon, which gives a distance and no direction. Landmarks seen only by one of these [have to wait](landmark-initialisation.md).
 
 A bearing with an elevation is undefined straight up and down. If your sensor looks there, use a `Direction` or a `RelativePosition3`.
 
@@ -83,7 +85,8 @@ Point2(x=1.0092516402670118, y=5.312562356513857)
 | `residual`            | How far is the reading from its prediction?                         | UKF                              |
 | `linearize`           | The same, with Jacobians and noise                                  | EKF, FastSLAM, GraphSLAM         |
 | `initialize_landmark` | Where would a new landmark be?                                      | Initialisers                     |
-| `ray`                 | On which half-line is the landmark?                                 | Triangulation                    |
+| `ray`                 | On which half-line is the landmark? `None` without a direction      | Triangulation                    |
+| `sphere`              | On which sphere (or circle)? `None` without a distance              | Trilateration                    |
 | `covers`              | Would the sensor have seen a landmark there?                        | `UnseenPruning`                  |
 
 None of them mentions the type of the reading. An estimator that takes a list of `Observation[Planar]` therefore takes a lidar's and a camera's readings in one batch, without `Any` and without asking which is which.

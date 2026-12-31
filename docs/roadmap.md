@@ -12,6 +12,8 @@ What does not work well, what is missing, and what could come next. Nothing here
 - **Bearing-only filters are over-confident when the noise is high.** The median pose NEES of the EKF is 9 in 2D and 16 in 3D, where about 2.4 and 5.3 would be expected. It is linearisation error and vanishes with the noise. GraphSLAM does better, at 4 and 7. See the [results](results/bearing-only.md).
 - **A landmark straight ahead of a camera has to wait.** Driving towards it gives no parallax, and neither does having it between two viewpoints.
 - **Bearing-only landmarks need tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped, and it never gets in.
+- **Range-only landmarks can end up on the wrong side** if the path bends less than the odometry drifts, which in space is common. `TrilateratingInitializer` takes the poses as given. A landmark with several hypotheses would solve it. See [decision 18](decisions/0018-wait-until-the-mirror-image-fits-worse.md).
+- **The iterated EKF is less accurate than the EKF with range-only sensors.** Each of its updates is right, but the median path error over 20 simulated runs was 0.51 m instead of 0.40 m, and it was surer of itself.
 - **On real logs the filters are either too sure of themselves or less accurate.** With settings that allow for errors that last, the NEES of EKF and UKF is about right in most runs, but the path error is a third larger. FastSLAM is too sure of itself with either. See the [results](results/mrclam.md).
 - **Without known landmark identities, real logs mostly fail.** The EKF's path error on MRCLAM is about 1 m, with a third too many landmarks. See the [results](results/mrclam.md).
 - **A pose graph with a poor start can end in the wrong optimum.** `SpanningTree` and `ChordalRelaxation` help, but nothing here warns of it. See MIT and `torus3D` in the [results](results/pose-graphs.md).
@@ -24,7 +26,6 @@ What does not work well, what is missing, and what could come next. Nothing here
 
 ## What is missing
 
-- **Sensors that measure only a distance.** Every observation has to provide a ray.
 - **Anything but point landmarks:** lines, planes, scans, images. There is no front end that finds landmarks in raw data.
 - **A state beyond the pose,** such as velocities and sensor biases, which inertial sensors need.
 - **Incremental smoothing.** The graph is solved from scratch each time.
@@ -40,7 +41,6 @@ In rough order of use. Most have a place prepared for them:
 | Splitting a landmark, or taking back a match in a graph                  | `MapManager`, `MapHypothesis`         |
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
 | An incremental solver                                                    | `Optimizer`                           |
-| Range-only sensors, with an initialiser that needs no ray                | `Observation`, `LandmarkInitializer`  |
 
 ## Stability
 

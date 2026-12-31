@@ -128,6 +128,7 @@ class TestPointSensor:
         self, sensor: PointSensor[Spatial, Measurement[Any]]
     ) -> None:
         ray = sensor.ray(sensor.predict(POSE, LANDMARK).measurement, POSE)
+        assert ray is not None
         depth = ray.depth_of(LANDMARK)
         assert depth > 0.0
         assert np.allclose(ray.point_at(depth).to_vector(), LANDMARK.to_vector())

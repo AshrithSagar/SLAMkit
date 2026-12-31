@@ -14,6 +14,7 @@ from slamkit.geometry.ray import Ray
 from slamkit.geometry.se2 import SE2, InPlane, PlanarGeometry
 from slamkit.geometry.se3 import SE3, InSpace, SpatialGeometry
 from slamkit.geometry.so3 import SO3
+from slamkit.geometry.sphere import Sphere
 
 __all__ = [
     "SE2",
@@ -33,5 +34,6 @@ __all__ = [
     "Ray",
     "Situated",
     "SpatialGeometry",
+    "Sphere",
     "TransformedPoint",
 ]
