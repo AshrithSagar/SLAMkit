@@ -17,7 +17,7 @@ What does not work well, what is missing, and what could come next. Nothing here
 - **On real logs the filters are either too sure of themselves or less accurate.** With settings that allow for errors that last, the NEES of EKF and UKF is about right in most runs, but the path error is a third larger. FastSLAM is too sure of itself with either. See the [results](results/mrclam.md).
 - **Without known landmark identities, real logs mostly fail.** The EKF's path error on MRCLAM is about 1 m, with a third too many landmarks. See the [results](results/mrclam.md).
 - **A pose graph with a poor start can end in the wrong optimum.** `SpanningTree` and `ChordalRelaxation` help, but nothing here warns of it. See MIT and `torus3D` in the [results](results/pose-graphs.md).
-- **It is slow.** Poses, landmarks and factors are Python objects. Nearly all the time of a large graph goes into Jacobians, not into solving. A few thousand poses take ten seconds to a minute.
+- **It is slow.** Poses, landmarks and factors are Python objects. Nearly all the time of a large graph goes into Jacobians, not into solving. `Isam2` computes far fewer of them, but closing a large loop still takes a moment. A few thousand poses take ten seconds to a minute.
 
 ## What has not been tried
 
@@ -28,7 +28,6 @@ What does not work well, what is missing, and what could come next. Nothing here
 
 - **Anything but point landmarks:** lines, planes, scans, images. There is no front end that finds landmarks in raw data.
 - **A state beyond the pose,** such as velocities and sensor biases, which inertial sensors need.
-- **Incremental smoothing.** The graph is solved from scratch each time.
 - **Several robots,** and maps that change.
 
 ## What could come next
@@ -40,7 +39,7 @@ In rough order of use. Most have a place prepared for them:
 | Find out why the UKF diverges                                            | `UnscentedLinearizer`                 |
 | Splitting a landmark, or taking back a match in a graph                  | `MapManager`, `MapHypothesis`         |
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
-| An incremental solver                                                    | `Optimizer`                           |
+| Sparse extended information filter: a filter whose cost does not grow    | `SlamEstimator`, `MapHypothesis`      |
 
 ## Stability
 

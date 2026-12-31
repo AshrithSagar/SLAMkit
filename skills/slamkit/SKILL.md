@@ -108,7 +108,8 @@ For FastSLAM, pass `gating=SharedDrift()` and, for version 1.0, `proposal=LateMo
 | ------------- | ------------------------------------------------------------------------------------------------ |
 | `EkfSlam`     | First try, and whenever speed matters                                                            |
 | `GraphSlam`   | The whole trajectory is wanted, or accuracy matters more than time, or there are no identities   |
-| `IteratedEkfSlam` | Readings are precise and the prediction is not, as with a good sensor and poor odometry      |
+| `GraphSlam(..., Isam2())` | The same, and every step counts: it updates the last solution instead of solving again. From `slamkit.estimation.graph` |
+| `IteratedEkfSlam` | A reading is precise and the prediction is not. Otherwise it is close to the EKF, and with range-only sensors worse |
 | `UkfSlam`     | A model has no Jacobians yet. Otherwise it is slower than the EKF and rarely better              |
 | `FastSlam`    | Several hypotheses about the correspondence are wanted. Pass `ObservationProposal()` for 2.0     |
 

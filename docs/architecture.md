@@ -46,6 +46,7 @@ flowchart TD
     F -- owns many --> P
     G -. Linearizer .-> K[EKF, iterated EKF or UKF]
     F -. PoseProposal .-> Q[FastSLAM 1.0 or 2.0]
+    S -. SmoothingStrategy .-> I[batch or iSAM2]
 ```
 
 A `MapHypothesis` is one consistent account of the map. It has everything that happens between a batch of readings and a changed belief: asking the associator, holding back landmarks that cannot be placed yet, and keeping the history that map managers judge by. A Gaussian filter _is_ one hypothesis, and so is a graph. A particle filter has one per particle.
@@ -53,6 +54,7 @@ A `MapHypothesis` is one consistent account of the map. It has everything that h
 Some variants differ in one strategy only:
 
 - **EKF, iterated EKF and UKF** in the `Linearizer`: analytic Jacobians at the prediction, the same at the corrected estimate, or a line fitted through sigma points.
+- **Batch GraphSLAM and iSAM2** in the `SmoothingStrategy`: solve everything again, or only what has changed.
 - **FastSLAM 1.0 and 2.0** in the `PoseProposal`: from the motion model alone, or conditioned on the readings.
 
 ## Conventions

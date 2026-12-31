@@ -10,7 +10,7 @@ names a variable; how many degrees of freedom it has is up to its value.
 """
 # src/slamkit/estimation/graph/values.py
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import overload
 
@@ -80,6 +80,24 @@ class Values[S: Space]:
 
     def drop_landmark(self, key: LandmarkKey) -> None:
         del self._landmarks[key]
+
+    def drop(self, keys: Iterable[Key]) -> None:
+        """Forget the values of ``keys``."""
+        for key in keys:
+            match key:
+                case PoseKey():
+                    del self._poses[key]
+                case LandmarkKey():
+                    del self._landmarks[key]
+
+    def take(self, other: Values[S], keys: Iterable[Key]) -> None:
+        """Take over the values that ``other`` has for ``keys``."""
+        for key in keys:
+            match key:
+                case PoseKey():
+                    self._poses[key] = other._poses[key]
+                case LandmarkKey():
+                    self._landmarks[key] = other._landmarks[key]
 
     def __contains__(self, key: Key) -> bool:
         return key in self._poses or key in self._landmarks

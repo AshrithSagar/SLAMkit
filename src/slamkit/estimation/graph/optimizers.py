@@ -6,9 +6,9 @@ Which ``LinearSolver`` does the solving is the caller's choice.
 """
 # src/slamkit/estimation/graph/optimizers.py
 
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Self
+from typing import Self, final
 
 import numpy as np
 
@@ -17,9 +17,15 @@ from slamkit.core.spaces import Space
 from slamkit.estimation.graph.damping import Damping, UniformDamping
 from slamkit.estimation.graph.graph import FactorGraph
 from slamkit.estimation.graph.linear import DenseSolver, LinearSolver, LinearSystem
+from slamkit.estimation.graph.smoothing import (
+    OptimizationResult,
+    Smoother,
+    SmoothingStrategy,
+)
 from slamkit.estimation.graph.values import Values
 
 __all__ = [
+    "BatchSmoother",
     "Dogleg",
     "GaussNewton",
     "LevenbergMarquardt",
@@ -29,22 +35,14 @@ __all__ = [
 
 
 @dataclass(frozen=True, slots=True)
-class OptimizationResult[S: Space]:
-    values: Values[S]
-    iterations: int
-    initial_error: float
-    final_error: float
-    converged: bool
-
-
-@dataclass(frozen=True, slots=True)
 class _Step[S: Space]:
     values: Values[S]
     error: float
 
 
-class Optimizer(ABC):
-    """The shared outer loop; subclasses decide how one iteration moves."""
+class Optimizer(SmoothingStrategy):
+    """Solves a whole graph from scratch. The outer loop is shared; subclasses decide
+    how one iteration moves."""
 
     def __init__(
         self,
@@ -86,6 +84,9 @@ class Optimizer(ABC):
             values, self._max_iterations, initial_error, error, converged=False
         )
 
+    def smoother[S: Space](self) -> BatchSmoother[S]:
+        return BatchSmoother(self)
+
     def _reset(self) -> None:
         """Hook to clear per-run state (e.g. a damping factor)."""
 
@@ -94,6 +95,20 @@ class Optimizer(ABC):
         self, graph: FactorGraph[S], values: Values[S], error: float
     ) -> _Step[S] | None:
         """One iteration from ``values``; ``None`` if no improving step exists."""
+
+
+@final
+class BatchSmoother[S: Space](Smoother[S]):
+    """Lets an optimiser solve everything again each time."""
+
+    def __init__(self, optimizer: Optimizer) -> None:
+        self._optimizer = optimizer
+
+    def solve(self, graph: FactorGraph[S], values: Values[S]) -> OptimizationResult[S]:
+        return self._optimizer.optimize(graph, values)
+
+    def marginals(self, graph: FactorGraph[S], values: Values[S]) -> LinearSystem:
+        return self._optimizer.solver.linearize(graph, values)
 
 
 class GaussNewton(Optimizer):

@@ -32,6 +32,7 @@ __all__ = [
     "HessianBlock",
     "LinearSolver",
     "LinearSystem",
+    "Marginals",
     "NormalEquations",
     "Ordering",
 ]
@@ -92,7 +93,15 @@ class HessianBlock:
     values: Matrix
 
 
-class LinearSystem(ABC):
+class Marginals(ABC):
+    """The uncertainty of a solved graph: the Laplace approximation of its posterior."""
+
+    @abstractmethod
+    def marginal_covariance(self, *keys: Key) -> Matrix:
+        """The joint covariance of ``keys``, in the given order."""
+
+
+class LinearSystem(Marginals):
     """``H δ = -g`` for a graph linearised at ``values``."""
 
     def __init__[S: Space](

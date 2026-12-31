@@ -34,11 +34,12 @@ from slamkit.estimation.graph.factors import (
     PosePriorFactor,
 )
 from slamkit.estimation.graph.graph import FactorGraph
-from slamkit.estimation.graph.linear import LinearSystem
-from slamkit.estimation.graph.optimizers import (
-    LevenbergMarquardt,
+from slamkit.estimation.graph.linear import Marginals
+from slamkit.estimation.graph.optimizers import LevenbergMarquardt
+from slamkit.estimation.graph.smoothing import (
     OptimizationResult,
-    Optimizer,
+    Smoother,
+    SmoothingStrategy,
 )
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 from slamkit.estimation.management.base import KeepEverything, MapManager
@@ -64,7 +65,10 @@ class GraphSlam[S: Space, C: Control](
     SmoothingSlamEstimator[S, C], MapHypothesis[S, PoseKey]
 ):
     """Incremental-batch GraphSLAM, composed from a motion model, a data
-    associator, a nonlinear optimiser and a map manager.
+    associator, a way to solve the graph and a map manager.
+
+    ``optimizer`` is an ``Optimizer``, which solves the whole graph each time, or
+    ``Isam2``, which updates its last solution.
 
     ``predict`` adds a pose and a between-factor; ``update`` adds landmark
     factors; every ``optimize_every`` updates the whole graph is re-solved
@@ -94,13 +98,13 @@ class GraphSlam[S: Space, C: Control](
         self,
         motion_model: MotionModel[S, C],
         associator: DataAssociator,
-        optimizer: Optimizer | None = None,
+        optimizer: SmoothingStrategy | None = None,
         initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
         prior_covariance: Matrix | None = None,
         optimize_every: int = 1,
         initializer: LandmarkInitializer | None = None,
         report_covariance: bool = False,
-        interim_optimizer: Optimizer | None = None,
+        interim_optimizer: SmoothingStrategy | None = None,
         map_manager: MapManager | None = None,
         prior_map: PriorMap[S] | None = None,
         loss: RobustLoss | None = None,
@@ -111,9 +115,13 @@ class GraphSlam[S: Space, C: Control](
         super().__init__(initializer, provisional=self._map_manager.starts_provisional)
         self._motion_model = motion_model
         self._associator = associator
-        self._optimizer = optimizer if optimizer is not None else LevenbergMarquardt()
+        self._smoother: Smoother[S] = (
+            optimizer if optimizer is not None else LevenbergMarquardt()
+        ).smoother()
         self._optimize_every = optimize_every
-        self._interim_optimizer = interim_optimizer
+        self._interim_smoother: Smoother[S] | None = (
+            interim_optimizer.smoother() if interim_optimizer is not None else None
+        )
         self._report_covariance = report_covariance
         self._loss = loss
         self._updates = 0
@@ -122,7 +130,7 @@ class GraphSlam[S: Space, C: Control](
         self._graph = FactorGraph[S]()
         self._values = Values[S]()
         self._current = PoseKey(0)
-        self._marginals: LinearSystem | None = None
+        self._marginals: Marginals | None = None
 
         pose: Pose[S, WorldFrame, BodyFrame] = (
             initial_pose
@@ -155,7 +163,7 @@ class GraphSlam[S: Space, C: Control](
         return self._optimal
 
     def optimize(self) -> OptimizationResult[S]:
-        result = self._solve(self._optimizer)
+        result = self._solve(self._smoother)
         self._optimal = True
         return result
 
@@ -173,8 +181,8 @@ class GraphSlam[S: Space, C: Control](
         self._updates += 1
         if self._optimize_every and self._updates % self._optimize_every == 0:
             self.optimize()
-        elif self._interim_optimizer is not None:
-            self._solve(self._interim_optimizer)
+        elif self._interim_smoother is not None:
+            self._solve(self._interim_smoother)
         revision = self._revision
         self._map_manager.manage(self, observations)
         changed = self._revision != revision
@@ -287,8 +295,8 @@ class GraphSlam[S: Space, C: Control](
     def _recall(self, sighting: Sighting[S, PoseKey]) -> Sighting[S, PoseKey]:
         return replace(sighting, pose=self._values[sighting.anchor])
 
-    def _solve(self, optimizer: Optimizer) -> OptimizationResult[S]:
-        result = optimizer.optimize(self._graph, self._values)
+    def _solve(self, smoother: Smoother[S]) -> OptimizationResult[S]:
+        result = smoother.solve(self._graph, self._values)
         # The result is the caller's to keep, but these values change with the graph.
         self._values = result.values.copy()
         self._marginals = None
@@ -308,7 +316,5 @@ class GraphSlam[S: Space, C: Control](
         """Marginal covariance of ``keys`` from ``H⁻¹`` at the current values (cached
         until the graph or the values change)."""
         if self._marginals is None:
-            self._marginals = self._optimizer.solver.linearize(
-                self._graph, self._values
-            )
+            self._marginals = self._smoother.marginals(self._graph, self._values)
         return self._marginals.marginal_covariance(*keys)

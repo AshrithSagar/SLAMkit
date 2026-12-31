@@ -22,3 +22,4 @@ Why the library is the way it is: what the problem was, what was decided, and wh
 | 16 | [Drop sightings whose errors repeat](0016-drop-sightings-whose-errors-repeat.md) | Counting one error many times makes a filter far too sure |
 | 17 | [Estimate sensor errors that last](0017-estimate-errors-that-last.md) | Keeps the information that dropping sightings throws away |
 | 18 | [Wait until the mirror image fits worse](0018-wait-until-the-mirror-image-fits-worse.md) | Distances from a straight path fit two places, and choosing the wrong one cannot be undone |
+| 19 | [A smoother remembers, an optimiser does not](0019-a-smoother-remembers-an-optimizer-does-not.md) | iSAM2 needs state for each graph, and a strategy object should not hold any |

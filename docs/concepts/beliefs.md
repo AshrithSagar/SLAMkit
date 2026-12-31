@@ -10,7 +10,7 @@
 | Corrects past poses             | no                                | no                                               | yes                                        |
 | Revises its linearisation       | no (iterated EKF: within a reading) | no                                               | at every optimisation                      |
 | Holds several explanations      | no                                | yes, one per particle                            | no                                         |
-| Cost of an update               | Grows with landmarks², whatever the length of the run | Particles × what one costs   | Grows with the length of the run           |
+| Cost of an update               | Grows with landmarks², whatever the length of the run | Particles × what one costs   | Grows with the length of the run; with iSAM2, with how much changes |
 | Pose covariance in the estimate | yes                               | From the spread of the particles                 | With `report_covariance=True`, after an optimisation |
 
 Let us give all three the same data:
@@ -134,9 +134,28 @@ error 192 -> 36
 iterations: 5
 ```
 
-Every iteration takes new derivatives at the current estimate, so early mistakes in linearising are repaired. The price is that the problem grows with time. Here the whole graph is solved again each time; nothing is reused, as iSAM would do. `optimize_every` says how often.
+Every iteration takes new derivatives at the current estimate, so early mistakes in linearising are repaired. The price is that the problem grows with time. By default the whole graph is solved again each time, and `optimize_every` says how often.
 
-The `Optimizer` is a strategy. The derivatives are only right nearby, and the optimisers differ in how they keep a step from going too far:
+**iSAM2** reuses the last solution. When a reading comes in, only the variables it concerns are worked out again, and a factor gets new derivatives only when its variables have moved:
+
+```python
+from slamkit.estimation.graph import Isam2
+
+incremental = GraphSlam(motion, associator, Isam2())
+SlamRunner(incremental, runtime_checks=False).run(dataset)
+
+print(f"error {incremental.graph.error(incremental.values):.1f}")
+print(f"solved as a whole: {outcome.final_error:.1f}")
+```
+
+```text
+error 36.0
+solved as a whole: 36.0
+```
+
+It holds the linearised graph as a _Bayes tree_. Exploring changes only the top of the tree. Closing a loop changes much of it, and then an update costs as much as a whole solution. On a simulated path of 460 steps past 250 landmarks the median update took 4 ms and the longest 0.4 s, where solving the final graph once took 2 s. The tree also answers what an associator asks about uncertainty, without inverting the whole system. [Decision 19](../decisions/0019-a-smoother-remembers-an-optimizer-does-not.md) has more.
+
+Without iSAM2, the `Optimizer` is the strategy. The derivatives are only right nearby, and the optimisers differ in how they keep a step from going too far:
 
 | Optimiser            | A step                                                                                                     |
 | -------------------- | ---------------------------------------------------------------------------------------------------------- |
