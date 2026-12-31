@@ -121,7 +121,17 @@ error 192 -> 36
 iterations: 5
 ```
 
-Every iteration takes new derivatives at the current estimate, so early mistakes in linearising are repaired. The price is that the problem grows with time. Here the whole graph is solved again each time; nothing is reused, as iSAM would do. `optimize_every` says how often. The `Optimizer` is a strategy, and so is the `LinearSolver` in it: `SparseSolver` is for graphs with thousands of poses.
+Every iteration takes new derivatives at the current estimate, so early mistakes in linearising are repaired. The price is that the problem grows with time. Here the whole graph is solved again each time; nothing is reused, as iSAM would do. `optimize_every` says how often.
+
+The `Optimizer` is a strategy. The derivatives are only right nearby, and the optimisers differ in how they keep a step from going too far:
+
+| Optimiser            | A step                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `GaussNewton`        | Goes straight to where the linearised problem is solved. Can overshoot                                     |
+| `LevenbergMarquardt` | Adds damping until the error falls. The default. `Damping` says how it is spread over the variables        |
+| `Dogleg`             | Is as long as the linearisation has earned trust for. Solves once per iteration, however often it tries again |
+
+So is the `LinearSolver` in it: `SparseSolver` is for graphs with thousands of poses.
 
 ## Is it sure of the right thing?
 

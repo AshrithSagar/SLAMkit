@@ -74,6 +74,13 @@ class Ordering:
         """Cut a full-length vector into per-key blocks."""
         return {key: Vector(vector[block]) for key, block in self._blocks.items()}
 
+    def join(self, vectors: Mapping[Key, Vector]) -> Vector:
+        """Put per-key blocks back into a full-length vector: the inverse of ``split``."""
+        joined = np.zeros(self._dim)
+        for key, block in self._blocks.items():
+            joined[block] = vectors[key]
+        return Vector(joined)
+
 
 @dataclass(frozen=True, slots=True)
 class HessianBlock:
@@ -131,6 +138,10 @@ class LinearSystem(ABC):
         """The diagonal of ``H``."""
 
     @abstractmethod
+    def multiply(self, vector: Vector) -> Vector:
+        """``H v``, for a full-length ``v``."""
+
+    @abstractmethod
     def marginal_covariance(self, *keys: Key) -> Matrix:
         """The block of ``H⁻¹`` belonging to ``keys``, in the given order."""
 
@@ -153,6 +164,9 @@ class NormalEquations(LinearSystem):
     @property
     def diagonal(self) -> Vector:
         return Vector(np.diag(self._hessian))
+
+    def multiply(self, vector: Vector) -> Vector:
+        return Vector(self._hessian @ vector)
 
     def covariance(self) -> Matrix:
         return Covariance.symmetrize(Matrix(np.linalg.inv(self._hessian)))

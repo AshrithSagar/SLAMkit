@@ -30,6 +30,7 @@ from slamkit.estimation.graph.linear import (
     Ordering,
 )
 from slamkit.estimation.graph.optimizers import (
+    Dogleg,
     GaussNewton,
     LevenbergMarquardt,
     OptimizationResult,
@@ -41,6 +42,7 @@ __all__ = [
     "BetweenFactor",
     "Damping",
     "DenseSolver",
+    "Dogleg",
     "Factor",
     "FactorGraph",
     "GaussNewton",

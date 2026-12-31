@@ -27,6 +27,7 @@ from slamkit.datasets import (
 from slamkit.estimation.graph import (
     BetweenFactor,
     DenseSolver,
+    Dogleg,
     GaussNewton,
     LevenbergMarquardt,
     LinearSolver,
@@ -46,6 +47,7 @@ class OptimizeG2o:
     OPTIMIZERS: ClassVar[dict[str, type[Optimizer]]] = {
         "lm": LevenbergMarquardt,
         "gn": GaussNewton,
+        "dogleg": Dogleg,
     }
 
     def __init__(self) -> None:

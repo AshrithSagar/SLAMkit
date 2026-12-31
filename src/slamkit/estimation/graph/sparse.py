@@ -48,6 +48,9 @@ class SparseNormalEquations(LinearSystem):
     def diagonal(self) -> Vector:
         return Vector(self._hessian.diagonal())
 
+    def multiply(self, vector: Vector) -> Vector:
+        return Vector(self._hessian @ vector)
+
     def marginal_covariance(self, *keys: Key) -> Matrix:
         indices = self.ordering.indices(*keys)
         unit = np.zeros((self.ordering.dim, len(indices)))

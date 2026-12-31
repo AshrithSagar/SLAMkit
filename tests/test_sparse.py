@@ -45,6 +45,9 @@ class TestSparseNormalEquations:
         sparse = SparseNormalEquations(graph, values)
         assert np.allclose(sparse.gradient, dense.gradient)
         assert np.allclose(sparse.diagonal, dense.diagonal)
+        assert np.allclose(
+            sparse.multiply(dense.gradient), dense.hessian @ dense.gradient
+        )
         for damping in (None, Vector(np.linspace(0.0, 5.0, 3 * POSES))):
             expected, actual = dense.solve(damping), sparse.solve(damping)
             for key in values:

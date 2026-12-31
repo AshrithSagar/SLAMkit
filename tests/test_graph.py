@@ -14,6 +14,7 @@ from slamkit.core import (
 )
 from slamkit.estimation.graph import (
     BetweenFactor,
+    Dogleg,
     Factor,
     FactorGraph,
     GaussNewton,
@@ -112,6 +113,10 @@ class TestOrdering:
         assert ordering.dim == 3 + 3 + 2
         assert ordering.indices(X1, L0) == [3, 4, 5, 6, 7]
 
+    def test_join_undoes_split(self) -> None:
+        ordering, vector = Ordering.of(make_values()), Vector(np.arange(8.0))
+        assert np.array_equal(ordering.join(ordering.split(vector)), vector)
+
 
 @pytest.mark.parametrize(
     "optimizer",
@@ -119,8 +124,9 @@ class TestOrdering:
         GaussNewton(),
         LevenbergMarquardt(),
         LevenbergMarquardt(damping=ScaledDamping()),
+        Dogleg(),
     ],
-    ids=["GN", "LM", "LM scaled"],
+    ids=["GN", "LM", "LM scaled", "dogleg"],
 )
 class TestOptimizers:
     def test_recovers_consistent_configuration(self, optimizer: Optimizer) -> None:
