@@ -1,6 +1,7 @@
 """The iterated EKF: its update is a small nonlinear least-squares problem, so an
 optimiser that knows nothing of filters has to find the same answer."""
 
+import itertools
 import math
 from typing import Any
 
@@ -30,6 +31,7 @@ from slamkit.estimation.gaussian import (
     LastingErrors,
 )
 from slamkit.estimation.graph import (
+    Factor,
     FactorGraph,
     LandmarkKey,
     LandmarkObservationFactor,
@@ -42,7 +44,7 @@ from slamkit.estimation.graph import (
 )
 from slamkit.evaluation import Evaluator
 from slamkit.geometry import SE2, SE3, Point, Point2, Point3, Pose
-from slamkit.motion import OdometryMotionModel, OdometryMotionModel3
+from slamkit.motion import Odometry, OdometryMotionModel, OdometryMotionModel3
 from slamkit.motion.model import MotionModel
 from slamkit.pipeline import SlamRunner
 from slamkit.probability import Covariance, GaussianNoise
@@ -159,6 +161,73 @@ class TestUpdateIsTheMostLikelyState:
             ),
             PointObservation(sensor, reading, L0),
         )
+
+
+class _JointPrior(Factor[Planar]):
+    """A Gaussian over the pose and all landmarks at once, correlations included."""
+
+    def __init__(self, mean: Values[Planar], covariance: Matrix) -> None:
+        self._mean = mean
+        self._landmarks = tuple(mean.landmarks)
+        super().__init__((PoseKey(0), *self._landmarks), GaussianNoise(covariance))
+
+    def evaluate(self, values: Values[Planar]) -> tuple[Vector, tuple[Matrix, ...]]:
+        x = PoseKey(0)
+        in_pose = values[x].ominus(self._mean[x])
+        parts = [in_pose, *(values[k].ominus(self._mean[k]) for k in self._landmarks)]
+        residual = Vector(np.concatenate(parts))
+        jacobian = np.eye(len(residual))
+        jacobian[:3, :3] = values[x].right_jacobian_inverse(in_pose)
+        ends = [3 + 2 * i for i in range(len(self._landmarks) + 1)]
+        columns = [slice(0, 3), *(slice(a, b) for a, b in itertools.pairwise(ends))]
+        return residual, tuple(Matrix(jacobian[:, c]) for c in columns)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_correlated_landmarks_follow(seed: int) -> None:
+    """Two readings of the first two landmarks, one after the other. The third is
+    corrected too, through its correlation with them, and the optimiser agrees."""
+    motion = OdometryMotionModel(0.05, 0.3)
+    sensor = PointSensor("rb", RangeBearingModel(0.1, 0.05))
+    slam = IteratedEkfSlam(
+        motion,
+        KnownCorrespondence(),
+        initial_covariance=Covariance.diagonal(0.3, 0.3, 0.2),
+        max_iterations=100,
+    )
+    rng = np.random.default_rng(seed)
+    pose = SE2[WorldFrame, BodyFrame](0.1, -0.2, 0.1)
+    world = [Point2[WorldFrame](x, y) for x, y in ((4.0, 1.0), (3.0, -2.0), (5.0, 3.0))]
+    seen = [
+        sensor.observe(pose, point, LandmarkId(i), rng) for i, point in enumerate(world)
+    ]
+    slam.update([observation for observation in seen if observation is not None])
+    slam.predict(Odometry(1.0, 0.0, 0.3))
+
+    for index in (0, 1):
+        landmark_id = LandmarkId(index)
+        prior = Values[Planar]()
+        prior.set_pose(PoseKey(0), slam.state.pose)
+        for lid in slam.landmark_ids():
+            prior.set_landmark(LandmarkKey(lid), slam.landmark(lid))
+        true = pose @ motion.increment(Odometry(1.0, 0.2, 0.7))
+        reading = sensor.observe(true, world[index], landmark_id, rng)
+        assert reading is not None
+        graph = FactorGraph[Planar](
+            [
+                _JointPrior(prior, slam.state.covariance),
+                LandmarkObservationFactor(
+                    PoseKey(0), LandmarkKey(landmark_id), reading
+                ),
+            ]
+        )
+        slam.update([reading])
+        optimum = LevenbergMarquardt(relative_tolerance=1e-14).optimize(graph, prior)
+        solved = optimum.values
+        assert np.allclose(slam.state.pose.ominus(solved[PoseKey(0)]), 0.0, atol=1e-5)
+        for key, landmark in solved.landmarks.items():
+            assert landmark.distance_to(slam.landmark(key.landmark_id)) < 1e-5
+        assert optimum.final_error < optimum.initial_error
 
 
 class TestLinearizer:
