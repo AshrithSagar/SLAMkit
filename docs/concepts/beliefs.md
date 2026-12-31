@@ -8,7 +8,7 @@
 | ------------------------------- | --------------------------------- | ------------------------------------------------ | ------------------------------------------ |
 | Stores                          | Current pose, landmarks, one covariance | Particles: a pose, a weight and a map each | Every pose, landmark and reading           |
 | Corrects past poses             | no                                | no                                               | yes                                        |
-| Revises its linearisation       | no                                | no                                               | at every optimisation                      |
+| Revises its linearisation       | no (iterated EKF: within a reading) | no                                               | at every optimisation                      |
 | Holds several explanations      | no                                | yes, one per particle                            | no                                         |
 | Cost of an update               | Grows with landmarks², whatever the length of the run | Particles × what one costs   | Grows with the length of the run           |
 | Pose covariance in the estimate | yes                               | From the spread of the particles                 | With `report_covariance=True`, after an optimisation |
@@ -61,9 +61,22 @@ print(f"strongest pose-landmark correlation: {abs(correlation[:3, 3:]).max():.2f
 strongest pose-landmark correlation: 0.96
 ```
 
-The equations need linear models. **The EKF** takes the derivative at the mean. **The UKF** sends a few points spread over the current uncertainty through the model and fits a line to what comes out. What the line misses is added to the noise. This one choice is the `Linearizer`; the rest of the two filters is the same code.
+The equations need linear models. **The EKF** takes the derivative at the mean. **The UKF** sends a few points spread over the current uncertainty through the model and fits a line to what comes out. What the line misses is added to the noise. **The iterated EKF** takes the derivative at the mean, looks where the reading would move it, and takes the derivative again there, until the two agree. This one choice is the `Linearizer`; the rest of the filters is the same code.
 
-A filter linearises each reading once, at the estimate it had at the time. If that was off, the mistake stays, and the filter is surer than it should be.
+A filter linearises each reading at the estimate it had at the time. If that was off, the mistake stays, and the filter is surer than it should be. Iterating repairs what the reading itself reveals, but nothing that only later readings do:
+
+```python
+from slamkit.estimation import IteratedEkfSlam
+
+iterated = IteratedEkfSlam(motion, associator)
+SlamRunner(iterated, runtime_checks=False).run(dataset)
+apart = ekf.state.pose.position.distance_to(iterated.state.pose.position)
+print(f"the two filters end {100 * apart:.0f} cm apart")
+```
+
+```text
+the two filters end 12 cm apart
+```
 
 ## Many guesses: FastSLAM
 
@@ -149,6 +162,7 @@ An estimate is _consistent_ if its errors are as large as its covariance says. T
 
 - **Start with the EKF.** It is the fastest here and does well when landmarks can be told apart.
 - **GraphSLAM** when you need the whole trajectory, when linearisation errors matter, or when association is hard. In our 2D benchmark it had the lowest average error in every scenario, with a lidar and with a bearing-only camera.
+- **The iterated EKF** ends each update at the most likely state, which pays when a reading is precise and the prediction is not. Otherwise it is close to the EKF: over ten short simulated runs with tags the median path error was 0.31 m instead of 0.37 m in the plane, and 0.47 m instead of 0.44 m in space.
 - **The UKF** needs no Jacobians. In our benchmarks it was as accurate as the EKF with tags and several times slower. Without tags it diverged on one 2D seed of ten.
 - **FastSLAM** can hold several explanations at once, one per particle. In our benchmarks, with 20 particles, it was less accurate than the EKF and GraphSLAM, with and without tags.
 

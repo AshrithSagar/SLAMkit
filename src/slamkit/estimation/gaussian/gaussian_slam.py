@@ -6,8 +6,9 @@ One joint Gaussian over the pose and every landmark, updated by an
 in the number of landmarks.
 
 The filter equations are written once here; *how* the motion and measurement
-models are linearised is a pluggable ``Linearizer``. ``EkfSlam`` and
-``UkfSlam`` are this class with the analytic and the unscented linearizer.
+models are linearised is a pluggable ``Linearizer``. ``EkfSlam``,
+``IteratedEkfSlam`` and ``UkfSlam`` are this class with the analytic, the iterated
+and the unscented linearizer.
 """
 # src/slamkit/estimation/gaussian/gaussian_slam.py
 
@@ -26,6 +27,7 @@ from slamkit.estimation.estimator import MapHypothesis, SlamEstimate, SlamEstima
 from slamkit.estimation.gaussian.errors import ErrorPersistence, IndependentErrors
 from slamkit.estimation.gaussian.linearizer import (
     AnalyticLinearizer,
+    IteratedLinearizer,
     Linearizer,
     UnscentedLinearizer,
 )
@@ -52,6 +54,7 @@ from slamkit.sensing.observation import MeasurementLinearization, Observation
 __all__ = [
     "EkfSlam",
     "GaussianSlam",
+    "IteratedEkfSlam",
     "UkfSlam",
 ]
 
@@ -330,6 +333,40 @@ class EkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
             motion_model,
             associator,
             AnalyticLinearizer(),
+            initial_pose,
+            initial_covariance,
+            initializer,
+            map_manager,
+            prior_map,
+            max_past_poses,
+            loss,
+            errors,
+        )
+
+
+class IteratedEkfSlam[S: Space, C: Control](GaussianSlam[S, C]):
+    """Iterated EKF-SLAM: like the EKF, but each reading is linearised where the
+    estimate ends up, not where it was. ``max_iterations`` limits how often a reading
+    is linearised again."""
+
+    def __init__(
+        self,
+        motion_model: MotionModel[S, C],
+        associator: DataAssociator,
+        initial_pose: Pose[S, WorldFrame, BodyFrame] | None = None,
+        initial_covariance: Matrix | None = None,
+        initializer: LandmarkInitializer | None = None,
+        max_iterations: int = 10,
+        map_manager: MapManager | None = None,
+        prior_map: PriorMap[S] | None = None,
+        max_past_poses: int = 20,
+        loss: RobustLoss | None = None,
+        errors: ErrorPersistence | None = None,
+    ) -> None:
+        super().__init__(
+            motion_model,
+            associator,
+            IteratedLinearizer(max_iterations),
             initial_pose,
             initial_covariance,
             initializer,

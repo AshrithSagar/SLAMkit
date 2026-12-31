@@ -1,15 +1,18 @@
 """
 Linearizers
 ===========
-What actually distinguishes the EKF from the UKF.
+What actually distinguishes the EKF, the iterated EKF and the UKF.
 
 A Gaussian filter needs, at each step, a *linear* model of the motion and of
 each measurement: ``F, Q`` and ``H, R``. Everything after that -- covariance
-propagation, Kalman gain, state augmentation -- is identical. So the two
+propagation, Kalman gain, state augmentation -- is identical. So the
 filters differ in exactly one decision, captured here:
 
 * ``AnalyticLinearizer``  : first-order Taylor expansion at the mean, using
                             the models' analytic Jacobians (the EKF);
+* ``IteratedLinearizer``  : the same, but a reading is expanded where the
+                            estimate will be once it is taken into account
+                            (the iterated EKF);
 * ``UnscentedLinearizer`` : statistical linear regression through sigma
                             points spread over the current uncertainty (the
                             UKF). The regression residual -- how non-linear
@@ -24,6 +27,8 @@ one landmark for a measurement) rather than the whole growing map.
 # src/slamkit/estimation/gaussian/linearizer.py
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import ClassVar, Self
 
 import numpy as np
 
@@ -41,6 +46,7 @@ from slamkit.sensing.observation import MeasurementLinearization, Observation
 
 __all__ = [
     "AnalyticLinearizer",
+    "IteratedLinearizer",
     "Linearizer",
     "UnscentedLinearizer",
 ]
@@ -90,6 +96,115 @@ class AnalyticLinearizer(Linearizer):
         covariance: Matrix,
     ) -> MeasurementLinearization:
         return observation.linearize(pose, landmark)
+
+
+@dataclass(frozen=True, slots=True)
+class _Expansion:
+    """A reading linearised at ``x ⊕ offset``, but written as a function of the
+    correction of ``x``, the way a filter wants it."""
+
+    offset: Vector
+    weighted_offset: Vector
+    """``P⁻¹ offset``. It is known without inverting ``P``, which may be singular."""
+    linearization: MeasurementLinearization
+    cost: float
+    """``‖offset‖²_P + ‖z ⊖ h(x ⊕ offset)‖²_R``: how unlikely this state is."""
+
+    @classmethod
+    def at[S: Space](
+        cls,
+        weighted_offset: Vector,
+        observation: Observation[S],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
+        covariance: Matrix,
+    ) -> Self:
+        offset = Vector(covariance @ weighted_offset)
+        in_pose, in_landmark = Vector(offset[: pose.DOF]), Vector(offset[pose.DOF :])
+        there = observation.linearize(pose.oplus(in_pose), landmark.oplus(in_landmark))
+        # ``x ⊕ (δ + ε) = (x ⊕ δ) ⊕ J_r(δ) ε``: from the axes there to those here.
+        wrt_pose = Matrix(there.wrt_pose @ pose.right_jacobian(in_pose))
+        moved = wrt_pose @ in_pose + there.wrt_landmark @ in_landmark
+        residual, noise = there.innovation, there.noise_covariance
+        return cls(
+            offset,
+            weighted_offset,
+            MeasurementLinearization(
+                Vector(residual + moved), wrt_pose, there.wrt_landmark, noise
+            ),
+            float(
+                offset @ weighted_offset + residual @ np.linalg.solve(noise, residual)
+            ),
+        )
+
+    def correction(self, covariance: Matrix) -> Vector:
+        """``P⁻¹ δ`` for the correction ``δ`` that a Kalman update would now make."""
+        lin = self.linearization
+        jacobian = Matrix(np.hstack((lin.wrt_pose, lin.wrt_landmark)))
+        spread = Covariance.propagate(jacobian, covariance) + lin.noise_covariance
+        return Vector(jacobian.T @ np.linalg.solve(spread, lin.innovation))
+
+    def squared_distance_to(self, other: _Expansion) -> float:
+        """In standard deviations of the prediction."""
+        return float(
+            (self.offset - other.offset)
+            @ (self.weighted_offset - other.weighted_offset)
+        )
+
+
+class IteratedLinearizer(AnalyticLinearizer):
+    """Taylor expansion of a reading at the *corrected* estimate instead of the
+    predicted one: the iterated EKF.
+
+    The correction depends on where the reading is linearised, and the best place
+    depends on the correction. So this repeats the two until they agree. That is
+    Gauss-Newton on ``‖δ‖²_P + ‖z ⊖ h(x ⊕ δ)‖²_R``, and the filter's update then ends at
+    the most likely state given the reading, not just near it (Bell & Cathey 1993).
+    It pays when a reading is precise and the prediction is not.
+
+    A reading touches the pose and one landmark, so the search runs over these alone.
+    Its first step is that of the EKF. Any step that would lead to a less likely state
+    is halved until it does not. The search knows nothing of a robust loss or of
+    lasting errors: the filter applies those to the result.
+    """
+
+    _HALVINGS: ClassVar[int] = 10
+
+    def __init__(self, max_iterations: int = 10, tolerance: float = 1e-12) -> None:
+        """Settled if the next step is no longer, squared and in standard deviations,
+        than ``tolerance``."""
+        if max_iterations < 1:
+            raise ValueError("max_iterations must be at least 1")
+        self._max_iterations = max_iterations
+        self._tolerance = tolerance
+
+    def linearize_measurement[S: Space](
+        self,
+        observation: Observation[S],
+        pose: Pose[S, WorldFrame, BodyFrame],
+        landmark: Point[S, WorldFrame],
+        covariance: Matrix,
+    ) -> MeasurementLinearization:
+        def expand(weighted_offset: Vector) -> _Expansion:
+            return _Expansion.at(
+                weighted_offset, observation, pose, landmark, covariance
+            )
+
+        best = expand(Vector(np.zeros(covariance.shape[0])))
+        for _ in range(self._max_iterations):
+            attempt = expand(best.correction(covariance))
+            if attempt.squared_distance_to(best) <= self._tolerance:
+                break
+            for _ in range(self._HALVINGS):
+                if attempt.cost < best.cost:
+                    break
+                attempt = expand(
+                    Vector(0.5 * (best.weighted_offset + attempt.weighted_offset))
+                )
+            else:
+                break
+            best = attempt
+        return best.linearization
 
 
 class UnscentedLinearizer(Linearizer):

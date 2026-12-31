@@ -1,7 +1,7 @@
 """
 Gaussian SLAM
 =============
-EKF- and UKF-SLAM: one joint Gaussian, two ways of linearising.
+EKF-, iterated EKF- and UKF-SLAM: one joint Gaussian, three ways of linearising.
 """
 # src/slamkit/estimation/gaussian/__init__.py
 
@@ -10,9 +10,15 @@ from slamkit.estimation.gaussian.errors import (
     IndependentErrors,
     LastingErrors,
 )
-from slamkit.estimation.gaussian.gaussian_slam import EkfSlam, GaussianSlam, UkfSlam
+from slamkit.estimation.gaussian.gaussian_slam import (
+    EkfSlam,
+    GaussianSlam,
+    IteratedEkfSlam,
+    UkfSlam,
+)
 from slamkit.estimation.gaussian.linearizer import (
     AnalyticLinearizer,
+    IteratedLinearizer,
     Linearizer,
     UnscentedLinearizer,
 )
@@ -29,6 +35,8 @@ __all__ = [
     "GaussianSlam",
     "GaussianSlamState",
     "IndependentErrors",
+    "IteratedEkfSlam",
+    "IteratedLinearizer",
     "LastingErrors",
     "Linearizer",
     "PoseStamp",

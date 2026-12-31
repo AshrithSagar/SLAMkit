@@ -40,7 +40,6 @@ In rough order of use. Most have a place prepared for them:
 | Splitting a landmark, or taking back a match in a graph                  | `MapManager`, `MapHypothesis`         |
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
 | A start for pose graphs that solves for the rotations first              | `PoseInitializer`                     |
-| Iterated EKF                                                             | `Linearizer`                          |
 | An incremental solver                                                    | `Optimizer`                           |
 | Range-only sensors, with an initialiser that needs no ray                | `Observation`, `LandmarkInitializer`  |
 

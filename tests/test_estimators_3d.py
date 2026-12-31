@@ -18,6 +18,7 @@ from slamkit.estimation import (
     EkfSlam,
     FastSlam,
     GraphSlam,
+    IteratedEkfSlam,
     SlamEstimate,
     SlamEstimator,
     UkfSlam,
@@ -58,6 +59,7 @@ type Factory = Callable[[DataAssociator], SlamEstimator[Spatial, Odometry3]]
 
 ESTIMATORS: dict[str, Factory] = {
     "ekf": lambda a: EkfSlam(MOTION, a),
+    "iterated-ekf": lambda a: IteratedEkfSlam(MOTION, a),
     "ukf": lambda a: UkfSlam(MOTION, a),
     "fastslam2": lambda a: FastSlam(
         MOTION,

@@ -19,6 +19,7 @@ from slamkit.estimation import (
     EkfSlam,
     FastSlam,
     GraphSlam,
+    IteratedEkfSlam,
     MahalanobisMerging,
     ManagerSequence,
     SlamEstimator,
@@ -71,6 +72,7 @@ type Factory = Callable[
 
 ESTIMATORS: dict[str, Factory] = {
     "ekf": lambda m, a: EkfSlam(m, a),
+    "iterated-ekf": lambda m, a: IteratedEkfSlam(m, a),
     "ukf": lambda m, a: UkfSlam(m, a),
     "fastslam": lambda m, a: FastSlam(m, a, np.random.default_rng(1), num_particles=30),
     "fastslam2": lambda m, a: FastSlam(
@@ -82,7 +84,14 @@ ESTIMATORS: dict[str, Factory] = {
 
 # FastSLAM's particles deplete when sensors are much more accurate than odometry;
 # it is noticeably noisier than the Gaussian backends on any single run.
-ATE_BOUND = {"ekf": 0.5, "ukf": 0.5, "fastslam": 1.0, "fastslam2": 1.0, "graph": 0.5}
+ATE_BOUND = {
+    "ekf": 0.5,
+    "iterated-ekf": 0.5,
+    "ukf": 0.5,
+    "fastslam": 1.0,
+    "fastslam2": 1.0,
+    "graph": 0.5,
+}
 
 
 def simulate(tagged: bool) -> Dataset[Planar, Odometry]:
@@ -112,7 +121,7 @@ def test_known_correspondence(name: str) -> None:
     assert report.landmark_rmse < ATE_BOUND[name]
 
 
-@pytest.mark.parametrize("name", ["ekf", "ukf", "graph"])
+@pytest.mark.parametrize("name", ["ekf", "iterated-ekf", "ukf", "graph"])
 @pytest.mark.parametrize("associator", [NearestNeighbor, JointCompatibility])
 def test_unknown_correspondence(
     name: str, associator: type[NearestNeighbor | JointCompatibility]
@@ -176,7 +185,7 @@ def test_unknown_correspondence_finds_each_landmark_once(name: str) -> None:
     assert report.position_rmse < ATE_BOUND[name]
 
 
-@pytest.mark.parametrize("name", ["ekf", "ukf", "graph", "fastslam2"])
+@pytest.mark.parametrize("name", ["ekf", "iterated-ekf", "ukf", "graph", "fastslam2"])
 def test_bearing_only(name: str) -> None:
     """A monocular-style sensor: landmarks enter the map only once triangulated."""
     camera = PointSensor(

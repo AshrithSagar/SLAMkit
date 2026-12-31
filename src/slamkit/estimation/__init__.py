@@ -12,7 +12,12 @@ from slamkit.estimation.estimator import (
     SlamEstimator,
     SmoothingSlamEstimator,
 )
-from slamkit.estimation.gaussian import EkfSlam, GaussianSlam, UkfSlam
+from slamkit.estimation.gaussian import (
+    EkfSlam,
+    GaussianSlam,
+    IteratedEkfSlam,
+    UkfSlam,
+)
 from slamkit.estimation.graph import GraphSlam
 from slamkit.estimation.management import (
     Confirmation,
@@ -32,6 +37,7 @@ __all__ = [
     "FastSlam",
     "GaussianSlam",
     "GraphSlam",
+    "IteratedEkfSlam",
     "KeepEverything",
     "LandmarkBelief",
     "LandmarkTrack",
