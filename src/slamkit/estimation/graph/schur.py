@@ -30,6 +30,7 @@ from slamkit.estimation.graph.linear import (
     HessianBlock,
     LinearSolver,
     LinearSystem,
+    Ordering,
 )
 from slamkit.estimation.graph.values import Key, LandmarkKey, Values
 from slamkit.probability.covariance import Covariance
@@ -219,6 +220,6 @@ class SchurSolver(LinearSolver):
     """
 
     def linearize[S: Space](
-        self, graph: FactorGraph[S], values: Values[S]
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> SchurComplement:
-        return SchurComplement(graph, values)
+        return SchurComplement(graph, values, ordering)

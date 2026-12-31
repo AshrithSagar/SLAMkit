@@ -192,15 +192,16 @@ class LinearSolver(ABC):
 
     @abstractmethod
     def linearize[S: Space](
-        self, graph: FactorGraph[S], values: Values[S]
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> LinearSystem:
-        """The normal equations of ``graph`` at ``values``."""
+        """The normal equations of ``graph`` at ``values``. The variables are laid out
+        by ``ordering``, or in the order of ``values`` without one."""
 
 
 class DenseSolver(LinearSolver):
     """Builds ``NormalEquations``."""
 
     def linearize[S: Space](
-        self, graph: FactorGraph[S], values: Values[S]
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> NormalEquations:
-        return NormalEquations(graph, values)
+        return NormalEquations(graph, values, ordering)

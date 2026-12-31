@@ -71,7 +71,7 @@ uv run --extra sparse python examples/optimize_g2o.py PATH --start edges   # ign
 
 Only `VERTEX_SE2`, `EDGE_SE2`, `VERTEX_SE3:QUAT`, `EDGE_SE3:QUAT` and `FIX` are read; anything else is an error, so that no constraint is silently lost. The files in the collection's TORO format are not g2o and are not read.
 
-Some files have edges only. Their poses then come from a `PoseInitializer`. The one there is, `SpanningTree`, chains the edges along the path with the fewest of them to each pose. Try it as well when a file's own poses are far off: `--start edges` does that, and on MIT it finds a much better optimum.
+Some files have edges only. Their poses then come from a `PoseInitializer`. `SpanningTree` chains the edges along the path with the fewest of them to each pose. `ChordalRelaxation` lets all edges have a say: it solves for all rotations at once and then for all positions. Try them as well when a file's own poses are far off, with `--start edges` and `--start chordal`. On MIT both find a much better optimum, and on a very noisy graph [only the second did](../results/pose-graphs.md#solving-for-the-rotations-first).
 
 An information matrix that is not positive definite is an error too, because it does not describe a measurement. In the copies of `cubicle` and `rim` that come with SE-Sync, about 30% of the edges have one, so these two files are not read.
 

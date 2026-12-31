@@ -25,6 +25,7 @@ from slamkit.estimation.graph.linear import (
     HessianBlock,
     LinearSolver,
     LinearSystem,
+    Ordering,
 )
 from slamkit.estimation.graph.values import Key, Values
 from slamkit.probability.covariance import Covariance
@@ -103,6 +104,6 @@ class SparseSolver(LinearSolver):
     """
 
     def linearize[S: Space](
-        self, graph: FactorGraph[S], values: Values[S]
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> SparseNormalEquations:
-        return SparseNormalEquations(graph, values)
+        return SparseNormalEquations(graph, values, ordering)

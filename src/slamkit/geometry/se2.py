@@ -14,7 +14,7 @@ import numpy as np
 import numpy.typing as npt
 
 from slamkit.core.angles import Angle
-from slamkit.core.arrays import Mat2, Mat3, Vec2, Vec3, Vector
+from slamkit.core.arrays import Mat2, Mat3, Matrix, Vec2, Vec3, Vector
 from slamkit.core.frames import Frame
 from slamkit.core.spaces import Planar
 from slamkit.geometry.point import Point, Point2
@@ -168,6 +168,14 @@ class PlanarGeometry(Geometry[Planar]):
 
     def point[F: Frame](self, coordinates: Vector) -> Point2[F]:
         return Point2[F](float(coordinates[0]), float(coordinates[1]))
+
+    def pose[To: Frame, From: Frame](
+        self, rotation: Matrix, translation: Vector
+    ) -> SE2[To, From]:
+        (cosine, _), (sine, _) = rotation
+        return SE2[To, From](
+            float(translation[0]), float(translation[1]), math.atan2(sine, cosine)
+        )
 
 
 _GEOMETRY = PlanarGeometry()

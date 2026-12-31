@@ -15,7 +15,7 @@ from typing import ClassVar, Self
 import numpy as np
 
 from slamkit.core.angles import Angle
-from slamkit.core.arrays import Mat3, Vec3, Vector
+from slamkit.core.arrays import Mat3, Matrix, Vec3, Vector
 from slamkit.core.frames import Frame
 from slamkit.geometry.manifold import Manifold
 
@@ -65,6 +65,21 @@ class SO3[To: Frame, From: Frame](Manifold["SO3[To, From]"]):
                 [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
             ]
         )
+
+    @classmethod
+    def from_matrix(cls, matrix: Matrix) -> Self:
+        """The rotation with this ``matrix``, which has to be orthogonal with
+        determinant one. Inverse of ``matrix``."""
+        # Each row of 4 q qᵀ is a multiple of q; the longest one loses no precision.
+        m = matrix
+        trace = float(np.trace(m))
+        antisymmetric = [m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]]
+        products = np.zeros((4, 4))
+        products[0, 0] = 1.0 + trace
+        products[0, 1:] = products[1:, 0] = antisymmetric
+        products[1:, 1:] = m + m.T + (1.0 - trace) * np.eye(3)
+        w, x, y, z = products[int(np.argmax(np.diag(products)))]
+        return cls(float(w), float(x), float(y), float(z))
 
     # ── Group operations ──────────────────────────────────────────────────────
 

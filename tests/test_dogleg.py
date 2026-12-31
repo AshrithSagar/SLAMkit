@@ -23,6 +23,7 @@ from slamkit.estimation.graph import (
     LevenbergMarquardt,
     LinearSolver,
     NormalEquations,
+    Ordering,
     PoseKey,
     PosePriorFactor,
     Values,
@@ -61,10 +62,10 @@ class CountingSolver(DenseSolver):
         self.count = 0
 
     def linearize[S: Space](
-        self, graph: FactorGraph[S], values: Values[S]
+        self, graph: FactorGraph[S], values: Values[S], ordering: Ordering | None = None
     ) -> NormalEquations:
         self.count += 1
-        return super().linearize(graph, values)
+        return super().linearize(graph, values, ordering)
 
 
 class TestRosenbrock:

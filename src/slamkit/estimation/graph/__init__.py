@@ -4,6 +4,7 @@ Graph-based SLAM
 """
 # src/slamkit/estimation/graph/__init__.py
 
+from slamkit.estimation.graph.chordal import ChordalRelaxation
 from slamkit.estimation.graph.damping import (
     Damping,
     ScaledDamping,
@@ -41,6 +42,7 @@ from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 
 __all__ = [
     "BetweenFactor",
+    "ChordalRelaxation",
     "Damping",
     "DenseSolver",
     "Dogleg",

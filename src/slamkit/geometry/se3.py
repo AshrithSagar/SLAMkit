@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 
 from slamkit.core.angles import Angle
-from slamkit.core.arrays import Mat3, Mat6, Vec3, Vec6, Vector
+from slamkit.core.arrays import Mat3, Mat6, Matrix, Vec3, Vec6, Vector
 from slamkit.core.frames import Frame
 from slamkit.core.spaces import Spatial
 from slamkit.geometry.point import Point, Point3
@@ -183,6 +183,16 @@ class SpatialGeometry(Geometry[Spatial]):
     def point[F: Frame](self, coordinates: Vector) -> Point3[F]:
         return Point3[F](
             float(coordinates[0]), float(coordinates[1]), float(coordinates[2])
+        )
+
+    def pose[To: Frame, From: Frame](
+        self, rotation: Matrix, translation: Vector
+    ) -> SE3[To, From]:
+        return SE3[To, From](
+            float(translation[0]),
+            float(translation[1]),
+            float(translation[2]),
+            SO3[To, From].from_matrix(rotation),
         )
 
 

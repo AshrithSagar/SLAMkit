@@ -5,8 +5,9 @@ Reads a 2D or 3D pose graph, optimises it and reports the error before and after
 
     uv run --extra sparse python examples/optimize_g2o.py PATH [--output OUT]
 
-``--start edges`` ignores the poses in the file and works them out from the edges.
-That helps when the file's own estimate is too far off to optimise from.
+``--start edges`` ignores the poses in the file and chains them along the edges.
+``--start chordal`` solves for them, the rotations first. Both help when the file's own
+estimate is too far off to optimise from.
 """
 # examples/optimize_g2o.py
 
@@ -26,6 +27,7 @@ from slamkit.datasets import (
 )
 from slamkit.estimation.graph import (
     BetweenFactor,
+    ChordalRelaxation,
     DenseSolver,
     Dogleg,
     GaussNewton,
@@ -50,6 +52,12 @@ class OptimizeG2o:
         "dogleg": Dogleg,
     }
 
+    STARTS: ClassVar[dict[str, PoseInitializer | None]] = {
+        "file": None,
+        "edges": SpanningTree(),
+        "chordal": ChordalRelaxation(SparseSolver()),
+    }
+
     def __init__(self) -> None:
         parser = argparse.ArgumentParser(description="Optimise a g2o pose graph.")
         parser.add_argument("path", type=Path, help="a .g2o file, SE2 or SE3")
@@ -58,7 +66,7 @@ class OptimizeG2o:
         )
         parser.add_argument("--solver", choices=self.SOLVERS, default="sparse")
         parser.add_argument("--optimizer", choices=self.OPTIMIZERS, default="lm")
-        parser.add_argument("--start", choices=("file", "edges"), default="file")
+        parser.add_argument("--start", choices=self.STARTS, default="file")
         parser.add_argument("--iterations", type=int, default=50)
         self._arguments = parser.parse_args()
 
@@ -74,8 +82,9 @@ class OptimizeG2o:
     def _optimize[S: Space](self, file: G2oFile[S], path: Path) -> None:
         pose_graph = file.read(path)
         graph, values = pose_graph.graph, pose_graph.values
-        if self._arguments.start == "edges":
-            values = self._from_edges(pose_graph, SpanningTree())
+        initializer = self.STARTS[self._arguments.start]
+        if initializer is not None:
+            values = self._from_edges(pose_graph, initializer)
         print(f"{len(values)} poses, {len(graph)} factors")
         solver = self.SOLVERS[self._arguments.solver]()
         optimizer = self.OPTIMIZERS[self._arguments.optimizer](

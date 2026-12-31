@@ -14,7 +14,7 @@ What does not work well, what is missing, and what could come next. Nothing here
 - **Bearing-only landmarks need tags.** A pending landmark is not in the map yet, so untagged sightings of it cannot be grouped, and it never gets in.
 - **On real logs the filters are either too sure of themselves or less accurate.** With settings that allow for errors that last, the NEES of EKF and UKF is about right in most runs, but the path error is a third larger. FastSLAM is too sure of itself with either. See the [results](results/mrclam.md).
 - **Without known landmark identities, real logs mostly fail.** The EKF's path error on MRCLAM is about 1 m, with a third too many landmarks. See the [results](results/mrclam.md).
-- **A pose graph with a poor start can end in the wrong optimum.** `SpanningTree` helps, but nothing here warns of it. See MIT and `torus3D` in the [results](results/pose-graphs.md).
+- **A pose graph with a poor start can end in the wrong optimum.** `SpanningTree` and `ChordalRelaxation` help, but nothing here warns of it. See MIT and `torus3D` in the [results](results/pose-graphs.md).
 - **It is slow.** Poses, landmarks and factors are Python objects. Nearly all the time of a large graph goes into Jacobians, not into solving. A few thousand poses take ten seconds to a minute.
 
 ## What has not been tried
@@ -39,7 +39,6 @@ In rough order of use. Most have a place prepared for them:
 | Find out why the UKF diverges                                            | `UnscentedLinearizer`                 |
 | Splitting a landmark, or taking back a match in a graph                  | `MapManager`, `MapHypothesis`         |
 | Multi-hypothesis association, or delaying unclear matches                | `DataAssociator`                      |
-| A start for pose graphs that solves for the rotations first              | `PoseInitializer`                     |
 | An incremental solver                                                    | `Optimizer`                           |
 | Range-only sensors, with an initialiser that needs no ray                | `Observation`, `LandmarkInitializer`  |
 

@@ -63,6 +63,21 @@ class Geometry[S: Space](ABC):
     def point[F: Frame](self, coordinates: Vector) -> Point[S, F]:
         """The point with these coordinates."""
 
+    @abstractmethod
+    def pose[To: Frame, From: Frame](
+        self, rotation: Matrix, translation: Vector
+    ) -> Pose[S, To, From]:
+        """The pose with this rotation matrix."""
+
+    @staticmethod
+    def nearest_rotation(matrix: Matrix) -> Matrix:
+        """The rotation ``R`` that minimises ``‖R - M‖`` over all entries. A
+        reflection may be nearer, so the least important axis is turned if need be."""
+        u, _, vt = np.linalg.svd(matrix)
+        signs = np.ones(matrix.shape[0])
+        signs[-1] = np.sign(np.linalg.det(u @ vt))
+        return Matrix(u * signs @ vt)
+
 
 class Situated[S: Space](ABC):
     """Anything that lives in one particular space, and so knows its geometry:
