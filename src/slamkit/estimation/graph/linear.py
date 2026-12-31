@@ -9,8 +9,9 @@ How ``H`` is stored and factorised is a strategy: a ``LinearSolver`` builds a
 from the factors is written once; a subclass only stores the blocks, solves and
 inverts. ``NormalEquations`` here is dense, which keeps the code obvious and is
 fine for a few hundred variables. ``slamkit.estimation.graph.sparse`` holds the
-sparse one, for pose graphs with thousands (it needs the ``sparse`` extra). A
-Schur-complement or incremental solver would slot in the same way.
+sparse one, for pose graphs with thousands (it needs the ``sparse`` extra), and
+``slamkit.estimation.graph.schur`` one that eliminates the landmarks first, for maps
+with many of them.
 """
 # src/slamkit/estimation/graph/linear.py
 

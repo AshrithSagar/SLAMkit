@@ -131,7 +131,15 @@ The `Optimizer` is a strategy. The derivatives are only right nearby, and the op
 | `LevenbergMarquardt` | Adds damping until the error falls. The default. `Damping` says how it is spread over the variables        |
 | `Dogleg`             | Is as long as the linearisation has earned trust for. Solves once per iteration, however often it tries again |
 
-So is the `LinearSolver` in it: `SparseSolver` is for graphs with thousands of poses.
+So is the `LinearSolver` in it. All of them find the same step:
+
+| Solver         | How                                                  | For                                                        |
+| -------------- | ---------------------------------------------------- | ---------------------------------------------------------- |
+| `DenseSolver`  | Everything at once. The default                      | A few hundred variables                                    |
+| `SparseSolver` | Only the entries that are not zero. Needs SciPy      | Graphs with thousands of poses                             |
+| `SchurSolver`  | The poses first, then each landmark on its own       | Many landmarks and few poses, as in bundle adjustment      |
+
+Choose by memory and by the size of the map, not for speed on a small one: nearly all the time goes into derivatives, whatever the solver.
 
 ## Is it sure of the right thing?
 

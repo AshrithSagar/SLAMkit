@@ -36,6 +36,7 @@ from slamkit.estimation.graph.optimizers import (
     OptimizationResult,
     Optimizer,
 )
+from slamkit.estimation.graph.schur import SchurComplement, SchurSolver
 from slamkit.estimation.graph.values import Key, LandmarkKey, PoseKey, Values
 
 __all__ = [
@@ -65,6 +66,8 @@ __all__ = [
     "PoseKey",
     "PosePriorFactor",
     "ScaledDamping",
+    "SchurComplement",
+    "SchurSolver",
     "SpanningTree",
     "UniformDamping",
     "Values",
